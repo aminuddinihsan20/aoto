@@ -96,6 +96,10 @@ pub struct AudioStatus {
     latency_ms: AtomicU32,
     /// The sample rate the output device runs at; 0 while none is open.
     output_rate: AtomicU32,
+    /// The samples the output is handed: their bits, plus 0x100 when they are floats; 0 while none is open.
+    output_format: AtomicU32,
+    /// The output's buffer in ms; 0 when the device chose it and did not say.
+    output_buffer_ms: AtomicU32,
     /// Crossfade length in ms; 0 = off.
     crossfade_ms: AtomicU32,
     /// DJ-style handoff rather than a straight-line crossfade (see `Ramp`).
@@ -204,6 +208,17 @@ impl AudioStatus {
     /// The sample rate the output device runs at; 0 while none is open.
     pub fn output_rate(&self) -> u32 {
         self.output_rate.load(Ordering::Relaxed)
+    }
+
+    /// The samples the output is handed: their bit depth and whether they are floats.
+    pub fn output_format(&self) -> Option<(u32, bool)> {
+        let code = self.output_format.load(Ordering::Relaxed);
+        (code != 0).then_some((code & 0xff, code & 0x100 != 0))
+    }
+
+    /// The output's buffer in ms, when it is a set size.
+    pub fn output_buffer_ms(&self) -> Option<u32> {
+        Some(self.output_buffer_ms.load(Ordering::Relaxed)).filter(|ms| *ms > 0)
     }
 
     /// How far what is heard runs behind the position, in the song's time.
@@ -1014,6 +1029,9 @@ impl Output {
         };
         status.latency_ms.store((buffer_ms + 10) as u32, Ordering::Relaxed);
         status.output_rate.store(rate, Ordering::Relaxed);
+        let format = sink.config().sample_format();
+        status.output_format.store(format.sample_size() as u32 * 8 | if format.is_float() { 0x100 } else { 0 }, Ordering::Relaxed);
+        status.output_buffer_ms.store(buffer_ms as u32, Ordering::Relaxed);
         log::info!("audio: output device {:?} at {} Hz", id, rate);
         self.sink = Some(sink);
         self.device = id;

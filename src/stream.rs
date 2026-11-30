@@ -812,6 +812,9 @@ pub struct Stats {
     pub decoder: &'static str,
     /// Where a file on the phone is from ("This phone", "Downloaded"); `None` for a stream.
     pub origin: Option<String>,
+    /// How loud the source says the song is, in dB above its target; volume normalization
+    /// turns a louder one down by this much.
+    pub loudness_db: Option<f32>,
 }
 
 impl Stats {
@@ -826,6 +829,7 @@ impl Stats {
             TrackDecoder::Pcm(_) => "None (already PCM)",
         };
         stats.origin = shared.origin.get().cloned();
+        stats.loudness_db = shared.loudness_db;
         // A file from the phone says what it is itself.
         if let Some(p) = shared.probed.get() {
             stats.codec = codec_label(p.codec);
@@ -856,7 +860,7 @@ impl Stats {
             Format::Opus => Some("WebM"),
             _ => None,
         };
-        Self { codec, bit_depth, sample_rate, channels, bitrate_kbps: bitrate_kbps.filter(|k| *k > 0), file_kbps: measured.filter(|k| *k > 0), container, decoder: "Symphonia", origin: None }
+        Self { codec, bit_depth, sample_rate, channels, bitrate_kbps: bitrate_kbps.filter(|k| *k > 0), file_kbps: measured.filter(|k| *k > 0), container, decoder: "Symphonia", origin: None, loudness_db: None }
     }
 }
 

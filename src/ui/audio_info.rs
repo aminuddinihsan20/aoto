@@ -14,19 +14,16 @@ pub(super) struct Stage {
     pub lines: Vec<String>,
 }
 
-/// What the path is made from: the stream's numbers and the listener's sound settings.
+/// What the path is made from: the stream's numbers, the listener's sound settings and
+/// what the output said about itself. Only what the app knows: nothing here is guessed.
 pub(super) struct Facts<'a> {
     pub stats: &'a crate::stream::Stats,
     /// Present for a lossless or addon stream: its mark and where it is from.
     pub info: Option<&'a crate::hires::Info>,
-    /// The output device's sample rate; 0 while none is open.
-    pub output_rate: u32,
-    pub output: String,
-    /// What the output does to a lossless song, where there is something to say.
-    pub output_note: Option<&'static str>,
-    pub latency_ms: u32,
-    pub eq: Option<&'static str>,
-    /// The bass boost, 0 to 1.
+    pub gapless: bool,
+    /// The equalizer's preset and each band's gain in dB, when it is switched on.
+    pub eq: Option<(&'static str, [f32; crate::eq::BANDS.len()])>,
+    /// The bass boost, 0 to 1 (with the equalizer on).
     pub bass: f32,
     pub spatial: Option<&'static str>,
     pub normalize: bool,
@@ -34,6 +31,21 @@ pub(super) struct Facts<'a> {
     pub keep_pitch: bool,
     /// Automix, or a crossfade of so many seconds.
     pub between: Option<String>,
+    /// The phone's media volume as steps out of the most, where the output has steps.
+    pub volume: Option<(u32, u32)>,
+    /// What the sound is handed to ("AAudio").
+    pub api: &'static str,
+    /// The output's sample rate; 0 while none is open.
+    pub output_rate: u32,
+    /// The samples handed over: their bits and whether they are floats.
+    pub output_format: Option<(u32, bool)>,
+    pub buffer_ms: Option<u32>,
+    pub latency_ms: u32,
+    /// The device: what kind it is and its name ("Bluetooth · Buds").
+    pub device: String,
+    pub bluetooth: bool,
+    /// What the output does to a lossless song, where there is something to say.
+    pub output_note: Option<&'static str>,
 }
 
 fn rate_text(hz: u32) -> String {
@@ -46,6 +58,59 @@ fn channels_text(n: u16) -> String {
         2 => "Stereo".to_owned(),
         _ => format!("{n} channels"),
     }
+}
+
+/// A gain in dB with its sign: `+6`, `−2.5`, `0`.
+fn db_text(db: f32) -> String {
+    let rounded = (db * 10.0).round() / 10.0;
+    let digits = if rounded.fract() == 0.0 { format!("{:.0}", rounded.abs()) } else { format!("{:.1}", rounded.abs()) };
+    match rounded {
+        r if r > 0.0 => format!("+{digits}"),
+        r if r < 0.0 => format!("\u{2212}{digits}"),
+        _ => "0".to_owned(),
+    }
+}
+
+/// A band's frequency: `60 Hz`, `2.4 kHz`.
+fn hz_text(hz: f32) -> String {
+    if hz < 1000.0 {
+        format!("{hz:.0} Hz")
+    } else if (hz / 1000.0).fract() == 0.0 {
+        format!("{:.0} kHz", hz / 1000.0)
+    } else {
+        format!("{:.1} kHz", hz / 1000.0)
+    }
+}
+
+/// How far volume normalization turns this song down, in dB (a positive number), if it does.
+fn normalized_by(f: &Facts) -> Option<f32> {
+    f.stats.loudness_db.filter(|db| f.normalize && *db > 0.0)
+}
+
+/// Everything between the file and the output that changes the samples, by name. Empty:
+/// what the output is handed is exactly what the file holds.
+pub(super) fn changes(f: &Facts) -> Vec<String> {
+    let s = f.stats;
+    let mut all = Vec::new();
+    if f.eq.is_some_and(|(_, bands)| bands.iter().any(|db| db.abs() > 0.05)) {
+        all.push("equalizer".to_owned());
+    }
+    if f.eq.is_some() && f.bass > 0.005 {
+        all.push("bass boost".to_owned());
+    }
+    if f.spatial.is_some() {
+        all.push("spatial audio".to_owned());
+    }
+    if normalized_by(f).is_some() {
+        all.push("volume normalization".to_owned());
+    }
+    if (f.speed - 1.0).abs() > 0.001 {
+        all.push("speed".to_owned());
+    }
+    if f.output_rate != 0 && f.output_rate != s.sample_rate {
+        all.push("resampling".to_owned());
+    }
+    all
 }
 
 /// The path, in the order the sound takes it.
@@ -67,6 +132,7 @@ pub(super) fn stages(f: &Facts) -> Vec<Stage> {
         // No mark: a lossy file from the phone, or what YouTube Music streams.
         None => format!("Lossy · {}", s.origin.as_deref().unwrap_or("YouTube Music")),
     });
+    track.push(if f.gapless { "Gapless: on".to_owned() } else { "Gapless: off".to_owned() });
 
     // The decoder: everything after it is 32-bit float.
     let decoder = vec![s.decoder.to_owned(), match s.bit_depth {
@@ -75,27 +141,33 @@ pub(super) fn stages(f: &Facts) -> Vec<Stage> {
     }];
 
     // What is done to the sound, at the song's own rate.
-    let mut dsp = Vec::new();
-    if let Some(preset) = f.eq {
-        dsp.push(format!("Equalizer: {preset}"));
+    let mut dsp = vec![format!("{} · 32-bit float", rate_text(s.sample_rate))];
+    match f.eq {
+        Some((preset, bands)) => {
+            dsp.push(format!("Equalizer: {preset} · 7 bands, Q 1.0"));
+            let band = |i: usize| format!("{} {}", hz_text(crate::eq::BANDS[i]), db_text(bands[i]));
+            dsp.push((0..4).map(band).collect::<Vec<_>>().join(" · "));
+            dsp.push((4..bands.len()).map(band).collect::<Vec<_>>().join(" · ") + " dB");
+            if f.bass > 0.005 {
+                dsp.push(format!("Bass boost: {:.0}% (a shelf at 100 Hz, {} dB)", f.bass * 100.0, db_text(f.bass * 9.0)));
+            }
+        }
+        None => dsp.push("Equalizer: off".to_owned()),
     }
-    if f.bass > 0.005 {
-        dsp.push(format!("Bass boost: {:.0}%", f.bass * 100.0));
-    }
-    if let Some(level) = f.spatial {
-        dsp.push(format!("Spatial audio: {level}"));
-    }
-    if f.normalize {
-        dsp.push("Volume normalization".to_owned());
-    }
+    dsp.push(match f.spatial {
+        Some(level) => format!("Spatial audio: {level}"),
+        None => "Spatial audio: off".to_owned(),
+    });
+    dsp.push(match (f.normalize, normalized_by(f)) {
+        (false, _) => "Volume normalization: off".to_owned(),
+        (true, Some(db)) => format!("Volume normalization: {} dB", db_text(-db)),
+        (true, None) => "Volume normalization: on, this song is left as it is".to_owned(),
+    });
     if (f.speed - 1.0).abs() > 0.001 {
         dsp.push(format!("Speed: {}, {}", crate::speed::label(f.speed), if f.keep_pitch { "pitch kept" } else { "pitch follows" }));
     }
     dsp.extend(f.between.clone());
-    if dsp.is_empty() {
-        dsp.push("Nothing is changed".to_owned());
-    }
-    dsp.insert(0, format!("{} · 32-bit float", rate_text(s.sample_rate)));
+    dsp.push("No limiter: a boost turns the whole song down instead".to_owned());
 
     // To the output's rate, when it is not the song's.
     let resample = if f.output_rate == 0 {
@@ -103,21 +175,53 @@ pub(super) fn stages(f: &Facts) -> Vec<Stage> {
     } else if f.output_rate == s.sample_rate {
         vec![format!("None: the output runs at {} too", rate_text(s.sample_rate))]
     } else {
-        vec![format!("{} → {}", rate_text(s.sample_rate), rate_text(f.output_rate))]
+        vec![format!("{} → {}", rate_text(s.sample_rate), rate_text(f.output_rate)), "Linear interpolation (basic quality)".to_owned()]
     };
 
-    let mut output = vec![f.output.clone()];
+    let mut volume = vec!["Aoto plays at full: the phone's volume does the rest".to_owned()];
+    volume.extend(f.volume.filter(|(_, most)| *most > 0).map(|(now, most)| format!("Phone volume: {now} of {most}")));
+
+    let mut output = vec![f.api.to_owned()];
     if f.output_rate > 0 {
-        output.push(format!("{} · about {} ms behind", rate_text(f.output_rate), f.latency_ms));
+        output.push(match f.output_format {
+            Some((bits, true)) => format!("{} · {bits}-bit float", rate_text(f.output_rate)),
+            Some((bits, false)) => format!("{} · 32-bit float → {bits}-bit", rate_text(f.output_rate)),
+            None => rate_text(f.output_rate),
+        });
+        output.push(match f.buffer_ms {
+            Some(ms) => format!("Buffer {ms} ms · about {} ms behind", f.latency_ms),
+            None => format!("About {} ms behind", f.latency_ms),
+        });
     }
-    output.extend(f.output_note.map(str::to_owned));
+
+    let mut device = vec![f.device.clone()];
+    if f.bluetooth {
+        device.push("Codec: Android does not tell Aoto which one (SBC, AAC, LDAC…)".to_owned());
+    }
+    device.extend(f.output_note.map(str::to_owned));
+
+    // What all of that comes to: is what is handed to the output still what the file holds?
+    let changed = changes(f);
+    let lossless = f.info.is_some_and(|i| i.lossless());
+    let mut fidelity = vec![match (lossless, changed.is_empty()) {
+        (true, true) => "Exact: the output is handed what the file holds".to_owned(),
+        (true, false) => "Lossless file, changed on the way".to_owned(),
+        (false, true) => "Lossy source, played as it is".to_owned(),
+        (false, false) => "Lossy source, changed on the way".to_owned(),
+    }];
+    if !changed.is_empty() {
+        fidelity.push(format!("Changed by: {}", changed.join(", ")));
+    }
 
     vec![
         Stage { title: "Track", lines: track },
         Stage { title: "Decoder", lines: decoder },
-        Stage { title: "Sound", lines: dsp },
-        Stage { title: "Resampling", lines: resample },
+        Stage { title: "DSP", lines: dsp },
+        Stage { title: "Resampler", lines: resample },
+        Stage { title: "Volume", lines: volume },
         Stage { title: "Output", lines: output },
+        Stage { title: "Output device", lines: device },
+        Stage { title: "Fidelity", lines: fidelity },
     ]
 }
 
@@ -132,11 +236,18 @@ pub(super) fn dev_hooks(app: &mut App) {
     app.audio_info_sheet = super::dev_var("YTM_AUDIO_INFO").is_some();
 }
 
+/// What the sound is handed to on this system.
+fn api() -> &'static str {
+    if cfg!(target_os = "android") { "AAudio (Android's low-latency output)" } else { "The system's audio output" }
+}
+
 pub(super) fn sheet(app: &mut App, ctx: &egui::Context) {
     let mut open = app.audio_info_sheet;
     let now = facts(app);
     let out = crate::playon::output();
     let lossless = now.as_ref().is_some_and(|(_, i)| i.as_ref().is_some_and(|i| i.lossless() && !i.atmos));
+    // The path is longer than a short screen: it scrolls inside the sheet.
+    let room = (ctx.content_rect().height() * 0.72 - 60.0).max(240.0);
     sheet::show(ctx, "audio-info", &mut open, |ui| {
         m3::sheet_header(ui, "Audio info", "From the file to your ears");
         let Some((stats, info)) = &now else {
@@ -145,24 +256,32 @@ pub(super) fn sheet(app: &mut App, ctx: &egui::Context) {
             m3::text(ui, pos2(r.left() + 8.0, r.top() + 12.0), "Nothing is playing yet.", Type::BodyLarge, m.on_surface_variant, r.width() - 16.0);
             return;
         };
-        let name = if out.name.is_empty() { out.detail().to_owned() } else { format!("{} · {}", out.detail(), out.name) };
+        let device = if out.name.is_empty() { out.detail().to_owned() } else { format!("{} · {}", out.detail(), out.name) };
         let between = if app.automix { Some("Automix between songs".to_owned()) } else { app.crossfade.then(|| format!("Crossfade: {} s", app.crossfade_secs)) };
+        let status = &app.audio.status;
         let f = Facts {
             stats,
             info: info.as_ref(),
-            output_rate: app.audio.status.output_rate(),
-            output: name,
-            output_note: lossless.then(|| out.kind.lossless_note()).flatten(),
-            latency_ms: app.audio.status.latency().as_millis() as u32,
-            eq: app.eq.enabled.then(|| app.eq.preset.name()),
+            gapless: app.gapless,
+            eq: app.eq.enabled.then(|| (app.eq.preset.name(), app.eq.bands())),
             bass: if app.eq.enabled { app.eq.bass } else { 0.0 },
             spatial: app.spatial.then(|| app.spatial_level.label()),
             normalize: app.normalize,
             speed: app.speed,
             keep_pitch: app.keep_pitch,
             between,
+            volume: crate::platform::phone().then_some((out.volume, out.max_volume)),
+            api: api(),
+            output_rate: status.output_rate(),
+            output_format: status.output_format(),
+            buffer_ms: status.output_buffer_ms(),
+            latency_ms: status.latency().as_millis() as u32,
+            device,
+            bluetooth: out.kind == crate::playon::Kind::Bluetooth,
+            output_note: lossless.then(|| out.kind.lossless_note()).flatten(),
         };
-        contents(ui, &stages(&f));
+        let all = stages(&f);
+        egui::ScrollArea::vertical().max_height(room).show(ui, |ui| contents(ui, &all));
     });
     app.audio_info_sheet = open;
 }
@@ -207,11 +326,40 @@ mod tests {
     use crate::stream::Stats;
 
     fn flac() -> Stats {
-        Stats { codec: "FLAC".into(), bit_depth: Some(16), sample_rate: 44_100, channels: 2, bitrate_kbps: Some(1411), file_kbps: Some(966), container: None, decoder: "Symphonia", origin: None }
+        Stats { codec: "FLAC".into(), bit_depth: Some(16), sample_rate: 44_100, channels: 2, bitrate_kbps: Some(1411), file_kbps: Some(966), container: None, decoder: "Symphonia", origin: None, loudness_db: None }
     }
 
+    fn opus() -> Stats {
+        Stats { codec: "Opus".into(), bit_depth: None, sample_rate: 48_000, channels: 2, bitrate_kbps: Some(133), file_kbps: Some(133), container: Some("WebM"), decoder: "Opus (built in)", origin: None, loudness_db: Some(5.2) }
+    }
+
+    /// Nothing switched on, into an output at 48 kHz.
     fn plain(stats: &Stats) -> Facts<'_> {
-        Facts { stats, info: None, output_rate: 48_000, output: "Wired".into(), output_note: None, latency_ms: 60, eq: None, bass: 0.0, spatial: None, normalize: false, speed: 1.0, keep_pitch: true, between: None }
+        Facts {
+            stats,
+            info: None,
+            gapless: true,
+            eq: None,
+            bass: 0.0,
+            spatial: None,
+            normalize: false,
+            speed: 1.0,
+            keep_pitch: true,
+            between: None,
+            volume: Some((9, 15)),
+            api: "AAudio",
+            output_rate: 48_000,
+            output_format: Some((32, true)),
+            buffer_ms: Some(46),
+            latency_ms: 56,
+            device: "Wired".into(),
+            bluetooth: false,
+            output_note: None,
+        }
+    }
+
+    fn lossless() -> crate::hires::Info {
+        crate::probe::probe(b"fLaC").unwrap().info("This phone", 1, 0)
     }
 
     fn lines<'a>(stages: &'a [Stage], title: &str) -> &'a [String] {
@@ -223,55 +371,117 @@ mod tests {
         let s = flac();
         let titles: Vec<_> = stages(&plain(&s)).iter().map(|s| s.title).collect();
         // The sound is changed at the song's rate, before the conversion to the output's.
-        assert_eq!(titles, ["Track", "Decoder", "Sound", "Resampling", "Output"]);
+        assert_eq!(titles, ["Track", "Decoder", "DSP", "Resampler", "Volume", "Output", "Output device", "Fidelity"]);
     }
 
     #[test]
     fn a_flac_file_states_its_own_bitrate_and_depth() {
         let s = flac();
-        let info = crate::probe::probe(b"fLaC").unwrap().info("This phone", 1, 0);
+        let info = lossless();
         let st = stages(&Facts { info: Some(&info), ..plain(&s) });
-        assert_eq!(lines(&st, "Track"), ["FLAC · Stereo", "44.1 kHz · 16-bit · 966 kbps", "Lossless · This phone"]);
+        assert_eq!(lines(&st, "Track"), ["FLAC · Stereo", "44.1 kHz · 16-bit · 966 kbps", "Lossless · This phone", "Gapless: on"]);
         assert_eq!(lines(&st, "Decoder"), ["Symphonia", "16-bit → 32-bit float"]);
     }
 
     #[test]
     fn a_youtube_stream_is_said_to_be_lossy() {
-        let s = Stats { codec: "Opus".into(), bit_depth: None, sample_rate: 48_000, channels: 2, bitrate_kbps: Some(133), file_kbps: Some(133), container: Some("WebM"), decoder: "Opus (built in)", origin: None };
-        let st = stages(&plain(&s));
-        assert_eq!(lines(&st, "Track"), ["Opus in WebM · Stereo", "48 kHz · 133 kbps", "Lossy · YouTube Music"]);
+        let s = opus();
+        let st = stages(&Facts { gapless: false, ..plain(&s) });
+        assert_eq!(lines(&st, "Track"), ["Opus in WebM · Stereo", "48 kHz · 133 kbps", "Lossy · YouTube Music", "Gapless: off"]);
         assert_eq!(lines(&st, "Decoder"), ["Opus (built in)", "To 32-bit float"]);
     }
 
     #[test]
     fn a_lossy_file_from_the_phone_is_not_said_to_come_from_youtube() {
-        let s = Stats { codec: "Vorbis".into(), bit_depth: None, sample_rate: 44_100, channels: 2, bitrate_kbps: Some(163), file_kbps: Some(163), container: Some("Ogg"), decoder: "Symphonia", origin: Some("This phone".into()) };
-        assert_eq!(lines(&stages(&plain(&s)), "Track"), ["Vorbis in Ogg · Stereo", "44.1 kHz · 163 kbps", "Lossy · This phone"]);
+        let s = Stats { codec: "Vorbis".into(), container: Some("Ogg"), origin: Some("This phone".into()), bit_depth: None, ..flac() };
+        assert_eq!(lines(&stages(&plain(&s)), "Track")[2], "Lossy · This phone");
     }
 
     #[test]
-    fn resampling_is_named_only_when_the_rates_differ() {
+    fn the_resampler_is_named_with_its_kind_only_when_the_rates_differ() {
         let s = flac();
-        assert_eq!(lines(&stages(&plain(&s)), "Resampling"), ["44.1 kHz → 48 kHz"]);
-        assert_eq!(lines(&stages(&Facts { output_rate: 44_100, ..plain(&s) }), "Resampling"), ["None: the output runs at 44.1 kHz too"]);
-        assert_eq!(lines(&stages(&Facts { output_rate: 0, ..plain(&s) }), "Resampling"), ["No output is open"]);
+        assert_eq!(lines(&stages(&plain(&s)), "Resampler"), ["44.1 kHz → 48 kHz", "Linear interpolation (basic quality)"]);
+        assert_eq!(lines(&stages(&Facts { output_rate: 44_100, ..plain(&s) }), "Resampler"), ["None: the output runs at 44.1 kHz too"]);
+        assert_eq!(lines(&stages(&Facts { output_rate: 0, ..plain(&s) }), "Resampler"), ["No output is open"]);
     }
 
     #[test]
-    fn the_sound_stage_lists_only_what_is_switched_on() {
+    fn the_dsp_stage_says_what_is_off_and_details_what_is_on() {
         let s = flac();
-        assert_eq!(lines(&stages(&plain(&s)), "Sound"), ["44.1 kHz · 32-bit float", "Nothing is changed"]);
-        let all = Facts { eq: Some("Bass boost"), bass: 0.4, spatial: Some("Strong"), normalize: true, speed: 1.25, keep_pitch: true, between: Some("Crossfade: 5 s".into()), ..plain(&s) };
         assert_eq!(
-            lines(&stages(&all), "Sound"),
-            ["44.1 kHz · 32-bit float", "Equalizer: Bass boost", "Bass boost: 40%", "Spatial audio: Strong", "Volume normalization", "Speed: 1.25×, pitch kept", "Crossfade: 5 s"]
+            lines(&stages(&plain(&s)), "DSP"),
+            ["44.1 kHz · 32-bit float", "Equalizer: off", "Spatial audio: off", "Volume normalization: off", "No limiter: a boost turns the whole song down instead"]
+        );
+        let bands = [6.0, 4.0, 1.5, 0.0, 0.0, -2.5, 0.0];
+        let all = Facts { eq: Some(("Bass boost", bands)), bass: 0.5, spatial: Some("Strong"), normalize: true, speed: 1.25, between: Some("Crossfade: 5 s".into()), ..plain(&s) };
+        assert_eq!(
+            lines(&stages(&all), "DSP"),
+            [
+                "44.1 kHz · 32-bit float",
+                "Equalizer: Bass boost · 7 bands, Q 1.0",
+                "60 Hz +6 · 150 Hz +4 · 400 Hz +1.5 · 1 kHz 0",
+                "2.4 kHz 0 · 6 kHz \u{2212}2.5 · 15 kHz 0 dB",
+                "Bass boost: 50% (a shelf at 100 Hz, +4.5 dB)",
+                "Spatial audio: Strong",
+                "Volume normalization: on, this song is left as it is",
+                "Speed: 1.25×, pitch kept",
+                "Crossfade: 5 s",
+                "No limiter: a boost turns the whole song down instead",
+            ]
         );
     }
 
     #[test]
-    fn the_output_says_what_it_does_to_a_lossless_song() {
+    fn normalization_says_by_how_much_it_turns_a_loud_song_down() {
+        let s = opus();
+        assert_eq!(lines(&stages(&Facts { normalize: true, ..plain(&s) }), "DSP")[3], "Volume normalization: \u{2212}5.2 dB");
+        // A song quieter than the target is not turned up.
+        let quiet = Stats { loudness_db: Some(-3.0), ..opus() };
+        assert_eq!(lines(&stages(&Facts { normalize: true, ..plain(&quiet) }), "DSP")[3], "Volume normalization: on, this song is left as it is");
+    }
+
+    #[test]
+    fn the_volume_and_the_output_say_what_they_are() {
         let s = flac();
-        let st = stages(&Facts { output: "Bluetooth · Buds".into(), output_note: Some("Bluetooth compresses it."), ..plain(&s) });
-        assert_eq!(lines(&st, "Output"), ["Bluetooth · Buds", "48 kHz · about 60 ms behind", "Bluetooth compresses it."]);
+        let st = stages(&plain(&s));
+        assert_eq!(lines(&st, "Volume"), ["Aoto plays at full: the phone's volume does the rest", "Phone volume: 9 of 15"]);
+        assert_eq!(lines(&st, "Output"), ["AAudio", "48 kHz · 32-bit float", "Buffer 46 ms · about 56 ms behind"]);
+        let ints = stages(&Facts { output_format: Some((16, false)), buffer_ms: None, volume: None, ..plain(&s) });
+        assert_eq!(lines(&ints, "Output"), ["AAudio", "48 kHz · 32-bit float → 16-bit", "About 56 ms behind"]);
+        assert_eq!(lines(&ints, "Volume").len(), 1, "no steps to state on a desktop");
+    }
+
+    #[test]
+    fn a_bluetooth_device_owns_up_to_the_codec_being_unknown() {
+        let s = flac();
+        let st = stages(&Facts { device: "Bluetooth · Buds".into(), bluetooth: true, output_note: Some("Bluetooth compresses it."), ..plain(&s) });
+        assert_eq!(lines(&st, "Output device"), ["Bluetooth · Buds", "Codec: Android does not tell Aoto which one (SBC, AAC, LDAC…)", "Bluetooth compresses it."]);
+        assert_eq!(lines(&stages(&plain(&s)), "Output device"), ["Wired"]);
+    }
+
+    #[test]
+    fn fidelity_says_whether_the_output_gets_what_the_file_holds() {
+        let s = flac();
+        let info = lossless();
+        // A lossless file, nothing switched on, an output at the song's own rate.
+        let exact = Facts { info: Some(&info), output_rate: 44_100, ..plain(&s) };
+        assert!(changes(&exact).is_empty());
+        assert_eq!(lines(&stages(&exact), "Fidelity"), ["Exact: the output is handed what the file holds"]);
+        // The same file into a 48 kHz output, with the equalizer on.
+        let changed = Facts { info: Some(&info), eq: Some(("Vocal", [0.0, 0.0, 2.5, 4.0, 3.5, 1.0, -1.5])), ..plain(&s) };
+        assert_eq!(lines(&stages(&changed), "Fidelity"), ["Lossless file, changed on the way", "Changed by: equalizer, resampling"]);
+        // A stream is lossy whatever is done to it.
+        let stream = opus();
+        assert_eq!(lines(&stages(&plain(&stream)), "Fidelity"), ["Lossy source, played as it is"]);
+    }
+
+    #[test]
+    fn only_what_really_alters_the_samples_counts_as_a_change() {
+        let s = opus();
+        // A flat equalizer and normalization with nothing to turn down change nothing.
+        let quiet = Stats { loudness_db: None, ..opus() };
+        assert!(changes(&Facts { eq: Some(("Flat", [0.0; 7])), normalize: true, ..plain(&quiet) }).is_empty());
+        let all = Facts { eq: Some(("Custom", [1.0; 7])), bass: 0.3, spatial: Some("Light"), normalize: true, speed: 0.75, output_rate: 44_100, ..plain(&s) };
+        assert_eq!(changes(&all), ["equalizer", "bass boost", "spatial audio", "volume normalization", "speed", "resampling"]);
     }
 }
