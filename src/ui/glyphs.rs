@@ -46,6 +46,8 @@ pub const DOCK_HOME: &[u8] = include_bytes!("../../assets/icon/glyphs/dock-home.
 pub const DOCK_SEARCH: &[u8] = include_bytes!("../../assets/icon/glyphs/dock-search.png");
 pub const DOCK_LIBRARY: &[u8] = include_bytes!("../../assets/icon/glyphs/dock-library.png");
 pub const DOCK_DOWNLOADS: &[u8] = include_bytes!("../../assets/icon/glyphs/dock-downloads.png");
+/// A music note: what stands where a cover would, on a song or a folder with none.
+pub const NOTE: &[u8] = include_bytes!("../../assets/icon/glyphs/note.png");
 pub const WAVE: &[u8] = include_bytes!("../../assets/icon/glyphs/wave.png");
 
 /// The size the desktop app draws an Apple silhouette at (`DesktopAppleGlyph`).

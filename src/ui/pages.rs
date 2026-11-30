@@ -2406,7 +2406,7 @@ fn folder_list(app: &mut App, ui: &mut Ui) {
         if f.cover.is_empty() {
             // No song in it carries a picture: a music note stands in, as on a song without one.
             m3::plate(ui, cover, radius, m.surface_container_high, m3::Stack::None);
-            widgets::icon_at(ui, cover.center(), icon::MUSIC, side * 0.3, m.on_surface_variant);
+            super::glyphs::draw(ui, cover.center(), side * 0.36, super::glyphs::NOTE, m.on_surface_variant);
         } else {
             paint_cover(ui, cover, &f.cover, radius, 1.0);
         }

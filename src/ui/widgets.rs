@@ -369,7 +369,7 @@ pub fn paint_cover_xfade_px(ui: &Ui, site: egui::Id, rect: Rect, thumbs: &[Thumb
     let px = fetch_px(px);
     ui.painter().rect_filled(rect, radius, theme::glass(0.07));
     let Some(t) = pick_thumb(thumbs, px.min(544)) else {
-        icon_at(ui, rect.center(), icon::MUSIC, rect.width() * 0.3, theme::text_faint());
+        super::glyphs::draw(ui, rect.center(), rect.width() * 0.42, super::glyphs::NOTE, theme::text_faint());
         return;
     };
     let mut uv = t.square_uv();
@@ -393,7 +393,7 @@ pub fn paint_cover_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: 
     let px = fetch_px(px);
     ui.painter().rect_filled(rect, radius, theme::glass(0.07));
     let Some(t) = pick_thumb(thumbs, px.min(544)) else {
-        icon_at(ui, rect.center(), icon::MUSIC, rect.width() * 0.3, theme::text_faint());
+        super::glyphs::draw(ui, rect.center(), rect.width() * 0.42, super::glyphs::NOTE, theme::text_faint());
         return;
     };
     let mut uv = t.square_uv();
@@ -431,7 +431,7 @@ pub fn paint_cover_cropped(ui: &Ui, rect: Rect, thumbs: &[Thumb], corners: Corne
     ui.painter().rect_filled(rect, corners, theme::glass(0.07));
     let px = fetch_px((rect.width().max(rect.height()) * ui.ctx().pixels_per_point()) as u32);
     let Some(t) = pick_thumb(thumbs, px.min(544)) else {
-        icon_at(ui, rect.center(), icon::MUSIC, rect.height().min(rect.width()) * 0.3, theme::text_faint());
+        super::glyphs::draw(ui, rect.center(), rect.height().min(rect.width()) * 0.42, super::glyphs::NOTE, theme::text_faint());
         return;
     };
     let uv = t.square_uv();
