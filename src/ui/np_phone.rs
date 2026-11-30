@@ -359,6 +359,23 @@ fn art_view(app: &mut App, ui: &mut Ui, screen: Rect, insets: Insets, track: &Tr
     } else {
         widgets::soft_shadow(ui, g.art, shape::ARTWORK, 40.0, 0.35);
     }
+    // Pull the cover down to put the player away: it follows the finger, and let go far
+    // or fast enough it closes to the mini player; short of that it comes back up.
+    let pull = ui.interact(g.art, id.with("np-art-pull"), Sense::drag());
+    if pull.dragged() {
+        let moved = ui.input(|i| i.pointer.press_origin().zip(i.pointer.interact_pos()).map(|(from, at)| at.y - from.y));
+        app.np_pull = moved.unwrap_or(0.0).max(0.0);
+    } else if pull.drag_stopped() {
+        if super::sheet::dismissed(app.np_pull, ui.input(|i| i.pointer.velocity().y), screen.height()) {
+            app.np_open = false;
+        }
+    } else if app.np_open && app.np_pull > 0.0 {
+        app.np_pull *= (-ui.input(|i| i.stable_dt).min(0.1) / 0.07).exp();
+        if app.np_pull < 0.5 {
+            app.np_pull = 0.0;
+        }
+        ui.ctx().request_repaint();
+    }
     let px = (g.art.width() * ui.ctx().pixels_per_point()) as u32;
     widgets::paint_cover_xfade_px(ui, egui::Id::unique("np-art"), g.art, &track.thumbs, art_radius, 1.0, px);
     // Apple's motion sleeve, over the still until its first frame arrives.

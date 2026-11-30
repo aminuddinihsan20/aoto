@@ -47,13 +47,15 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     use crate::preset::BgMode;
     let t = theme::anim_bool(ctx, "np-open", app.np_open && app.current().is_some(), 0.42);
     if t <= 0.001 {
+        app.np_pull = 0.0;
         return;
     }
     let screen = ctx.content_rect();
     // The player brings its own transport, so it takes the whole window: the capsule
     // under it belongs to the pages it covers.
     let full = screen;
-    let rect = full.translate(vec2(0.0, full.height() * (1.0 - t)));
+    // Pulled down by its cover it follows the finger; closing, it goes on down from there.
+    let rect = full.translate(vec2(0.0, full.height() * (1.0 - t) + app.np_pull.clamp(0.0, full.height()) * t));
     let look = app.look();
     let b = &look.background;
     egui::Area::new(egui::Id::unique("now-playing"))

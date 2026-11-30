@@ -137,7 +137,7 @@ pub fn dismiss(ctx: &egui::Context) {
 
 /// Does letting go of the sheet `dy` points below its place, moving at `vy` points a
 /// second (down is positive), send it away? A long pull or a quick flick down does.
-fn dismissed(dy: f32, vy: f32, height: f32) -> bool {
+pub(super) fn dismissed(dy: f32, vy: f32, height: f32) -> bool {
     dy > 0.0 && ((dy > height * 0.25 && vy > -200.0) || vy > 600.0)
 }
 
