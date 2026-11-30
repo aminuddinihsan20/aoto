@@ -196,7 +196,7 @@ pub(super) fn stages(f: &Facts) -> Vec<Stage> {
 
     let mut device = vec![f.device.clone()];
     if f.bluetooth {
-        device.push("Codec: Android does not tell Aoto which one (SBC, AAC, LDAC…)".to_owned());
+        device.push("Codec: the phone picks it (LDAC, aptX, AAC or SBC, as set in its Bluetooth settings). It works as usual; Aoto just can't read which one is in use".to_owned());
     }
     device.extend(f.output_note.map(str::to_owned));
 
@@ -455,7 +455,7 @@ mod tests {
     fn a_bluetooth_device_owns_up_to_the_codec_being_unknown() {
         let s = flac();
         let st = stages(&Facts { device: "Bluetooth · Buds".into(), bluetooth: true, output_note: Some("Bluetooth compresses it."), ..plain(&s) });
-        assert_eq!(lines(&st, "Output device"), ["Bluetooth · Buds", "Codec: Android does not tell Aoto which one (SBC, AAC, LDAC…)", "Bluetooth compresses it."]);
+        assert_eq!(lines(&st, "Output device"), ["Bluetooth · Buds", "Codec: the phone picks it (LDAC, aptX, AAC or SBC, as set in its Bluetooth settings). It works as usual; Aoto just can't read which one is in use", "Bluetooth compresses it."]);
         assert_eq!(lines(&stages(&plain(&s)), "Output device"), ["Wired"]);
     }
 
