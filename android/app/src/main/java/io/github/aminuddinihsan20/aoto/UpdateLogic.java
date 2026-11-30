@@ -74,4 +74,17 @@ final class UpdateLogic {
     static String text() {
         return "Tap to download. It installs over this version: nothing to uninstall, your music and settings stay.";
     }
+
+    /**
+     * May the file at `apk` be handed to the installer? Only a file that is there, is an
+     * APK, and lies directly in `folder` (both paths canonical, so no ".." or link leads
+     * out of it): the one folder the app downloads its own updates to.
+     */
+    static boolean installable(String folder, String apk, boolean isFile) {
+        if (folder == null || apk == null || !isFile || !apk.endsWith(".apk")) {
+            return false;
+        }
+        String base = folder.endsWith("/") ? folder : folder + "/";
+        return apk.startsWith(base) && apk.indexOf('/', base.length()) < 0;
+    }
 }

@@ -607,6 +607,8 @@ pub struct App {
     update_announced: bool,
     /// Phone: the version whose update card was closed, until the app starts again.
     update_dismissed: Option<String>,
+    /// The version whose downloaded APK was handed to the installer by itself, once.
+    update_handed: Option<String>,
     /// Release notes dialog (update ready, or "See all notes").
     notes_dialog: Option<notes::NotesDialog>,
     /// Version whose "Updated to" card is showing, on the first launch after an update.
@@ -853,6 +855,7 @@ impl App {
             update_checked: None,
             update_announced: false,
             update_dismissed: None,
+            update_handed: None,
             notes_dialog: None,
             // First launch of a newer version than last time: show what changed.
             // YTM_WHATS_NEW=1 shows the card for this version regardless.

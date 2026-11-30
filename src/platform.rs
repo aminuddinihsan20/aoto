@@ -34,6 +34,13 @@ pub fn open_url(url: &str) {
     });
 }
 
+/// Android: hand a downloaded APK to the phone's installer, which asks its owner before
+/// installing. `Err("allow")`: the phone first needs to be told this app may install
+/// (its settings page for that was opened); anything else is why it could not start.
+pub fn install_apk(path: &std::path::Path) -> Result<(), String> {
+    call("install-apk", &path.to_string_lossy(), std::time::Duration::from_secs(10)).map(|_| ())
+}
+
 /// Is the page behind the system bars light? Their icons are then drawn dark. Called
 /// every frame: the activity is told only when it changes.
 pub fn set_light_bars(light: bool) {

@@ -166,6 +166,39 @@ public class MainActivity extends GameActivity {
         }
     }
 
+    /** What installUpdate has to say when it did not start the installer ("allow", or why not). */
+    private String installAnswer = "";
+
+    /**
+     * Hand a downloaded update to the phone's installer, which asks before installing.
+     * Only a file in the cache's "updates" folder: nothing else may be installed from here.
+     * A phone not yet told this app may install is shown that setting first ("allow").
+     */
+    private boolean installUpdate(String path) {
+        installAnswer = "";
+        try {
+            java.io.File folder = new java.io.File(getCacheDir(), "updates").getCanonicalFile();
+            java.io.File apk = new java.io.File(path).getCanonicalFile();
+            if (!UpdateLogic.installable(folder.getPath(), apk.getPath(), apk.isFile())) {
+                installAnswer = "not an update this app downloaded";
+                return false;
+            }
+            if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:" + getPackageName())));
+                installAnswer = "allow";
+                return false;
+            }
+            android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".share", apk);
+            startActivity(new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (Exception e) {
+            installAnswer = String.valueOf(e.getMessage());
+            return false;
+        }
+    }
+
     /** A job the app asked for: choosing a folder, listing music, copying files. */
     private void handleCall(String line) {
         String[] f = line.split("\u001f", 3);
@@ -201,6 +234,9 @@ public class MainActivity extends GameActivity {
                 // The icon chosen in Settings ("indigo", "sticker", …): the home screen shows that one.
                 // Written down only: switching now would close the app (see LauncherIcon).
                 done.finish(LauncherIcon.wish(this, arg), "");
+                break;
+            case "install-apk":
+                done.finish(installUpdate(arg), installAnswer);
                 break;
             case "open-url":
                 // Web pages only: nothing the app hands over may start another kind of app.

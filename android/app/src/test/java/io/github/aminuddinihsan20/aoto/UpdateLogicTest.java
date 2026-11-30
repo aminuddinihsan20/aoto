@@ -19,6 +19,7 @@ public final class UpdateLogicTest {
             UpdateLogicTest::only_an_https_download_is_offered,
             UpdateLogicTest::a_version_is_announced_once,
             UpdateLogicTest::the_text_says_nothing_has_to_be_uninstalled,
+            UpdateLogicTest::only_an_apk_in_the_updates_folder_is_installed,
         };
         for (Runnable t : tests) {
             t.run();
@@ -95,5 +96,16 @@ public final class UpdateLogicTest {
     private static void the_text_says_nothing_has_to_be_uninstalled() {
         check(UpdateLogic.title("1.1.0").equals("Aoto 1.1.0 is available"), "title");
         check(UpdateLogic.text().toLowerCase().contains("uninstall"), "says it installs over the old one");
+    }
+
+    static void only_an_apk_in_the_updates_folder_is_installed() {
+        String folder = "/data/user/0/app/cache/updates";
+        check(UpdateLogic.installable(folder, folder + "/aoto-1.0.7-android-arm64.apk", true), "the downloaded update");
+        check(!UpdateLogic.installable(folder, folder + "/aoto-1.0.7-android-arm64.apk", false), "a file that is not there");
+        check(!UpdateLogic.installable(folder, folder + "/aoto-1.0.7-android-arm64.part", true), "a half-written download");
+        check(!UpdateLogic.installable(folder, "/sdcard/Download/other.apk", true), "an APK from elsewhere");
+        check(!UpdateLogic.installable(folder, "/data/user/0/app/cache/updates-evil/x.apk", true), "a folder that only starts the same");
+        check(!UpdateLogic.installable(folder, folder + "/sub/x.apk", true), "a folder inside it");
+        check(!UpdateLogic.installable(folder, null, true) && !UpdateLogic.installable(null, "x.apk", true), "nothing given");
     }
 }

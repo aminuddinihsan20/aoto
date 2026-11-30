@@ -5,4 +5,8 @@
     <cache-path
         name="share"
         path="share/" />
+    <!-- A downloaded update, for the phone's installer. -->
+    <cache-path
+        name="updates"
+        path="updates/" />
 </paths>

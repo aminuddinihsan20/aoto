@@ -94,6 +94,13 @@ impl App {
             let next = self.update_checked.map_or(8.0, |t| t + 6.0 * 3600.0);
             ctx.request_repaint_after(Duration::from_secs_f64((next - now).max(0.5) + 0.1));
         }
+        // A phone's download has arrived: hand it to the installer once, by itself.
+        if let State::Fetched { version, url, apk } = u.state()
+            && self.update_handed.as_deref() != Some(version.as_str())
+        {
+            self.update_handed = Some(version.clone());
+            self.install_update(&version, &url, &apk);
+        }
         if let State::Ready { version, .. } = u.state()
             && !self.update_announced
         {
@@ -203,5 +210,25 @@ impl App {
                 Err(e) => log::debug!("media cover: {e:#}"),
             }
         });
+    }
+}
+
+impl App {
+    /// Hand a downloaded update to the phone's installer, which asks before installing.
+    /// A phone that has not yet been told this app may install opens that setting first.
+    pub(super) fn install_update(&mut self, version: &str, url: &str, apk: &std::path::Path) {
+        match crate::platform::install_apk(apk) {
+            Ok(()) => {}
+            Err(e) if e == "allow" => self.toast(format!("Allow Aoto to install apps, then tap the update again to install {version}.")),
+            Err(e) => {
+                // The installer could not be started: the browser can still fetch it.
+                log::warn!("update: couldn't start the installer: {e}");
+                self.toast("Couldn't start the installer. Opening the download in your browser instead.");
+                #[cfg(target_os = "android")]
+                crate::platform::open_url(url);
+                #[cfg(not(target_os = "android"))]
+                let _ = url;
+            }
+        }
     }
 }

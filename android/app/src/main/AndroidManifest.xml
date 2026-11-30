@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Installing an update the app downloaded: the phone's installer still asks its
+         owner each time, and the owner first allows this app to ask at all. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- The twice-a-day look for a newer release carries on after the phone restarts. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Saving a lyric card to Pictures: Android 10 and later take it through the media
@@ -245,7 +248,8 @@
                 android:resource="@xml/widget_queue_info" />
         </receiver>
         <!-- Sharing a lyric card: other apps read the picture through this, and only the
-             pictures in the cache's "share" folder (res/xml/share_paths.xml). -->
+             pictures in the cache's "share" folder; the phone's installer reads a
+             downloaded update from its "updates" folder (res/xml/share_paths.xml). -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.share"

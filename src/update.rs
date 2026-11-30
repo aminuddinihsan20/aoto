@@ -52,6 +52,9 @@ pub enum State {
     /// Android: a newer release has an APK at `url`. The phone downloads and installs
     /// it itself, with its owner's consent, so nothing is fetched here.
     Available { version: String, url: String },
+    /// Android: that APK has been downloaded to `apk` and waits to be installed (the
+    /// phone's own installer asks its owner before it does).
+    Fetched { version: String, url: String, apk: PathBuf },
     Failed(String),
 }
 
@@ -109,13 +112,18 @@ fn asset_name(version: &str) -> String {
 /// What a phone is offered from the latest `release`: its version and its APK, when it
 /// is newer than `current` and has an APK (a release only builds the platforms that
 /// changed, so a desktop-only one has none). The name is the one release.yml gives it.
+/// The file a release's APK is called (release.yml names it), and is saved as.
+fn apk_name(version: &str) -> String {
+    format!("aoto-{version}-android-arm64.apk")
+}
+
 fn apk_offer(release: &serde_json::Value, current: &str) -> Option<(String, String)> {
     let tag = release["tag_name"].as_str()?;
     if !newer(tag, current) {
         return None;
     }
     let version = tag.trim_start_matches('v');
-    let want = format!("aoto-{version}-android-arm64.apk");
+    let want = apk_name(version);
     let asset = release["assets"].as_array()?.iter().find(|a| a["name"] == want.as_str())?;
     // Only a download from GitHub over HTTPS is handed to the browser.
     let url = asset["browser_download_url"].as_str().filter(|u| u.starts_with("https://"))?;
@@ -250,7 +258,7 @@ impl Updater {
 
     /// Check for a newer release and download it, in the background.
     pub fn check(&self) {
-        if matches!(self.state(), State::Checking | State::Downloading { .. } | State::Ready { .. }) {
+        if matches!(self.state(), State::Checking | State::Downloading { .. } | State::Ready { .. } | State::Fetched { .. }) {
             return;
         }
         self.set(State::Checking);
@@ -268,6 +276,68 @@ impl Updater {
                 }
             }
         });
+    }
+
+    /// Android: download the APK on offer, then say it is ready to install. If it can't
+    /// be downloaded the offer stands again, to try once more or to open in the browser.
+    pub fn fetch(&self) {
+        let State::Available { version, url } = self.state() else { return };
+        self.set(State::Downloading { version: version.clone(), percent: 0 });
+        let this = self.clone();
+        std::thread::spawn(move || {
+            let done = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(anyhow::Error::from).and_then(|rt| rt.block_on(this.fetch_apk(&version, &url)));
+            match done {
+                Ok(apk) => {
+                    log::info!("update: {version} downloaded to {}", apk.display());
+                    this.set(State::Fetched { version, url, apk });
+                }
+                Err(e) => {
+                    log::warn!("update: couldn't download {version}: {e:#}");
+                    this.set(State::Available { version, url });
+                }
+            }
+        });
+    }
+
+    /// Where a downloaded APK is kept: under the temporary folder (the app's cache on a
+    /// phone), in the one folder the installer is allowed to read from.
+    fn apk_dir() -> PathBuf {
+        std::env::temp_dir().join("updates")
+    }
+
+    async fn fetch_apk(&self, version: &str, url: &str) -> anyhow::Result<PathBuf> {
+        let dir = Self::apk_dir();
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(apk_name(version));
+        // Earlier downloads are no longer needed.
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten().filter(|e| e.path() != path) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+        let mut resp = client()?.get(url).send().await?.error_for_status()?;
+        let size = resp.content_length().unwrap_or(0);
+        // Written beside its place and moved there, so a half-written file is never installed.
+        let part = path.with_extension("part");
+        let mut file = std::io::BufWriter::new(std::fs::File::create(&part)?);
+        let (mut got, mut shown) = (0u64, 0u8);
+        while let Some(chunk) = resp.chunk().await? {
+            std::io::Write::write_all(&mut file, &chunk)?;
+            got += chunk.len() as u64;
+            let percent = (got * 100).checked_div(size).map_or(0, |p| p.min(100) as u8);
+            if percent != shown {
+                shown = percent;
+                self.set(State::Downloading { version: version.to_owned(), percent });
+            }
+        }
+        std::io::Write::flush(&mut file)?;
+        drop(file);
+        if got < 1_000_000 || (size > 0 && got != size) {
+            let _ = std::fs::remove_file(&part);
+            anyhow::bail!("download incomplete ({got} of {size} bytes)");
+        }
+        std::fs::rename(&part, &path)?;
+        Ok(path)
     }
 
     async fn run(&self) -> anyhow::Result<State> {

@@ -500,35 +500,32 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
 /// Phone: a newer version on the releases page, offered above the feed. A tap hands its
 /// APK to the browser, which downloads it; opening the download installs it over this one.
 fn update_card(app: &mut App, ui: &mut Ui) {
-    let offer = match super::dev_var("YTM_FAKE_UPDATE") {
-        Some(v) => Some((v.to_owned(), crate::update::RELEASES.to_owned())),
-        None => app.updater.as_ref().and_then(|u| match u.state() {
-            crate::update::State::Available { version, url } => Some((version, url)),
-            _ => None,
-        }),
-    };
-    let Some((version, url)) = offer.filter(|(v, _)| app.update_dismissed.as_deref() != Some(v.as_str())) else { return };
+    let Some(offer) = update_offer(app).filter(|o| app.update_dismissed.as_deref() != Some(o.version())) else { return };
+    let (title, line, action) = offer.words();
     ui.add_space(12.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::click());
-    let resp = named(resp, "Download the update");
-    ui.painter().rect_filled(rect, 16.0, theme::glass(0.10));
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
-    widgets::icon_at(ui, pos2(rect.left() + 28.0, rect.center().y), icon::DOWNLOAD, 20.0, accent);
+    let resp = named(resp, action.unwrap_or("Downloading the update"));
+    let m = crate::material::scheme();
+    m3::plate(ui, rect, m3::round(16.0), m.surface_container_high, m3::Stack::Card);
+    // How far the download is, along the card's foot.
+    if let UpdateOffer::Downloading(_, percent) = &offer {
+        let bar = Rect::from_min_max(pos2(rect.left() + 16.0, rect.bottom() - 6.0), pos2(rect.right() - 16.0, rect.bottom() - 3.0));
+        ui.painter().rect_filled(bar, 1.5, m.on_surface.gamma_multiply(0.12));
+        ui.painter().rect_filled(bar.with_max_x(bar.left() + bar.width() * (*percent as f32 / 100.0)), 1.5, crate::material::style().accent);
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+    }
+    super::glyphs::draw(ui, pos2(rect.left() + 28.0, rect.center().y), 24.0, super::glyphs::DOCK_DOWNLOADS, m.on_surface);
     let x = rect.left() + 54.0;
     let text_w = rect.right() - 48.0 - x;
-    widgets::text_at(ui, pos2(x, rect.center().y - 19.0), &format!("Aoto {version} is available"), theme::semibold(15.0), theme::text(), text_w);
-    widgets::text_at(ui, pos2(x, rect.center().y + 3.0), "Tap to download it, then open it to install.", theme::regular(12.5), theme::text_dim(), text_w);
+    m3::two_lines(ui, x, rect.center().y, text_w, &title, crate::material::Type::TitleSmall, m.on_surface, &line, crate::material::Type::BodySmall, m.on_surface_variant);
     // Its own, thumb-sized target over the card's right end.
     let close = Rect::from_center_size(pos2(rect.right() - 26.0, rect.center().y), Vec2::splat(44.0));
     let closed = named(ui.interact(close, resp.id.with("dismiss"), Sense::click()), "Not now");
-    widgets::icon_at(ui, close.center(), icon::X, 14.0, theme::text_dim());
+    widgets::icon_at(ui, close.center(), icon::X, 14.0, m.on_surface_variant);
     if closed.clicked() {
-        app.update_dismissed = Some(version);
+        app.update_dismissed = Some(offer.version().to_owned());
     } else if resp.clicked() {
-        #[cfg(target_os = "android")]
-        crate::platform::open_url(&url);
-        #[cfg(not(target_os = "android"))]
-        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        update_tap(app);
     }
     ui.add_space(12.0);
 }
@@ -2765,14 +2762,63 @@ fn has_channels(app: &App) -> bool {
     app.logged_in && app.channels.as_ref().is_some_and(|c| c.list.len() > 1 || !c.list.iter().any(|l| l.page_id == c.current))
 }
 
-/// A newer version that can be had: Android's, which the phone downloads itself.
-fn update_offer(app: &App) -> Option<(String, String)> {
-    match super::dev_var("YTM_FAKE_UPDATE") {
-        Some(v) => Some((v.to_owned(), crate::update::RELEASES.to_owned())),
-        None => app.updater.as_ref().and_then(|u| match u.state() {
-            crate::update::State::Available { version, url } => Some((version, url)),
+/// Where a newer version stands: on offer, on its way down, or downloaded and waiting
+/// for the phone's installer.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum UpdateOffer {
+    Available(String),
+    Downloading(String, u8),
+    Ready(String),
+}
+
+impl UpdateOffer {
+    pub(super) fn version(&self) -> &str {
+        match self {
+            UpdateOffer::Available(v) | UpdateOffer::Downloading(v, _) | UpdateOffer::Ready(v) => v,
+        }
+    }
+
+    /// The offer's two lines, and what its button says (none while it downloads).
+    pub(super) fn words(&self) -> (String, String, Option<&'static str>) {
+        match self {
+            UpdateOffer::Available(v) => (format!("Aoto {v} is available"), "Tap to download and install it.".to_owned(), Some("Update")),
+            UpdateOffer::Downloading(v, p) => (format!("Downloading Aoto {v}"), format!("{p}% \u{2022} it installs when it is here."), None),
+            UpdateOffer::Ready(v) => (format!("Aoto {v} is ready"), "Tap to install it. Your music and settings stay.".to_owned(), Some("Install")),
+        }
+    }
+
+    pub(super) fn of(state: &crate::update::State) -> Option<UpdateOffer> {
+        use crate::update::State;
+        match state {
+            State::Available { version, .. } => Some(UpdateOffer::Available(version.clone())),
+            // (A phone only downloads the release it was offered.)
+            State::Downloading { version, percent } => Some(UpdateOffer::Downloading(version.clone(), *percent)),
+            State::Fetched { version, .. } => Some(UpdateOffer::Ready(version.clone())),
             _ => None,
+        }
+    }
+}
+
+/// A newer version that can be had (Android's).
+fn update_offer(app: &App) -> Option<UpdateOffer> {
+    match super::dev_var("YTM_FAKE_UPDATE") {
+        Some(v) => Some(match v.split_once(':') {
+            Some((v, "ready")) => UpdateOffer::Ready(v.to_owned()),
+            Some((v, p)) => UpdateOffer::Downloading(v.to_owned(), p.parse().unwrap_or(40)),
+            None => UpdateOffer::Available(v.to_owned()),
         }),
+        None => app.updater.as_ref().and_then(|u| UpdateOffer::of(&u.state())),
+    }
+}
+
+/// The offer was tapped: start the download, or hand what was downloaded to the installer.
+fn update_tap(app: &mut App) {
+    use crate::update::State;
+    let Some(u) = app.updater.clone() else { return };
+    match u.state() {
+        State::Available { .. } => u.fetch(),
+        State::Fetched { version, url, apk } => app.install_update(&version, &url, &apk),
+        _ => {}
     }
 }
 
@@ -3317,27 +3363,33 @@ pub(super) fn settings_row(app: &mut App, ui: &mut Ui, row: Row) {
             let state = app.updater.as_ref().map(|u| u.state());
             let checking = matches!(state, Some(State::Checking));
             let desc = match (&offer, &state) {
-                (Some((version, _)), _) => format!("Aoto {version} is available. Download it, then open it to install."),
+                (Some(o), _) => {
+                    let (title, line, _) = o.words();
+                    format!("{title}. {line}")
+                }
                 (None, Some(State::Checking)) => "Looking for a newer version…".to_owned(),
                 (None, Some(State::UpToDate)) => "This is the newest version.".to_owned(),
                 (None, Some(State::Failed(e))) => format!("Couldn't look for a newer version: {e}"),
                 (None, _) => "Aoto looks for a newer version by itself, now and then.".to_owned(),
             };
-            let (mut check, mut download) = (false, false);
+            let (mut check, mut act) = (false, false);
             setting_row(ui, "Updates", Some(&desc), |ui| {
-                if offer.is_some() {
-                    download = pill(ui, "Download", Some(icon::DOWNLOAD), true).clicked();
-                } else if checking {
-                    ui.spinner();
-                } else {
-                    check = pill(ui, "Check now", None, false).clicked();
+                match offer.as_ref().map(|o| o.words().2) {
+                    Some(Some(label)) => act = pill(ui, label, Some(icon::DOWNLOAD), true).clicked(),
+                    Some(None) => {
+                        ui.spinner();
+                    }
+                    None if checking => {
+                        ui.spinner();
+                    }
+                    None => check = pill(ui, "Check now", None, false).clicked(),
                 }
             });
             if check && let Some(u) = &app.updater {
                 u.check();
             }
-            if download && let Some((_, url)) = &offer {
-                open_update(ui, url);
+            if act {
+                update_tap(app);
             }
         }
     }
@@ -4438,6 +4490,23 @@ fn keycap(ui: &Ui, right: egui::Pos2, key: &str) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_update_offer_follows_the_download_to_the_installer() {
+        use crate::update::State;
+        let url = "https://github.com/x/y/releases/download/v1.0.7/aoto.apk".to_owned();
+        let on_offer = UpdateOffer::of(&State::Available { version: "1.0.7".into(), url: url.clone() }).unwrap();
+        assert_eq!(on_offer.words(), ("Aoto 1.0.7 is available".to_owned(), "Tap to download and install it.".to_owned(), Some("Update")));
+        let coming = UpdateOffer::of(&State::Downloading { version: "1.0.7".into(), percent: 42 }).unwrap();
+        assert_eq!(coming, UpdateOffer::Downloading("1.0.7".into(), 42));
+        assert_eq!(coming.words().2, None, "nothing to press while it downloads");
+        assert!(coming.words().1.starts_with("42%"));
+        let here = UpdateOffer::of(&State::Fetched { version: "1.0.7".into(), url, apk: "/cache/updates/a.apk".into() }).unwrap();
+        assert_eq!(here.words().2, Some("Install"));
+        for quiet in [State::Idle, State::Checking, State::UpToDate, State::Failed("x".into())] {
+            assert_eq!(UpdateOffer::of(&quiet), None);
+        }
+    }
 
     #[test]
     fn folders_stand_two_to_a_row_as_squares_that_fit_the_page() {
