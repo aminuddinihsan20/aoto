@@ -5,6 +5,7 @@
 mod appicon;
 mod apple;
 mod artist_signature;
+mod file_lyrics;
 mod fling;
 mod fullscreen;
 mod gapless;

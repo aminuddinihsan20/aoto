@@ -27,6 +27,8 @@ const LRCRED_UA: &str = concat!("BitChord/", env!("CARGO_PKG_VERSION"), " (+http
 /// `PROVIDER_CONFIGS`, without the two YouTube sources).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Provider {
+    /// The song's own file: timed lyrics in its tag or in a `.lrc` beside it.
+    FileSynced,
     BLyricsRich,
     UnisonRich,
     BinimumRich,
@@ -41,6 +43,8 @@ pub enum Provider {
     LegatoSynced,
     MusixmatchSynced,
     LrcredSynced,
+    /// The song's own file: plain lyrics in its tag.
+    FilePlain,
     UnisonPlain,
     LrclibPlain,
 }
@@ -55,7 +59,9 @@ pub enum SyncKind {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 16] = [
+    pub const ALL: [Provider; 18] = [
+        // What the listener put in the file comes before anything found online.
+        Provider::FileSynced,
         Provider::BLyricsRich,
         Provider::UnisonRich,
         Provider::BinimumRich,
@@ -70,6 +76,7 @@ impl Provider {
         Provider::LegatoSynced,
         Provider::MusixmatchSynced,
         Provider::LrcredSynced,
+        Provider::FilePlain,
         Provider::UnisonPlain,
         Provider::LrclibPlain,
     ];
@@ -77,6 +84,8 @@ impl Provider {
     /// The extension's key for it (also how the order is stored).
     pub fn key(self) -> &'static str {
         match self {
+            Provider::FileSynced => "file-synced",
+            Provider::FilePlain => "file-plain",
             Provider::BLyricsRich => "bLyrics-richsynced",
             Provider::UnisonRich => "unison-richsynced",
             Provider::BinimumRich => "binimum-richsynced",
@@ -102,6 +111,7 @@ impl Provider {
 
     pub fn name(self) -> &'static str {
         match self {
+            Provider::FileSynced | Provider::FilePlain => "This file",
             Provider::BLyricsRich | Provider::BLyricsSynced => "Better Lyrics",
             Provider::UnisonRich | Provider::UnisonWord | Provider::UnisonSynced | Provider::UnisonPlain => "Unison",
             Provider::BinimumRich | Provider::BinimumSynced => "BiniLyrics",
@@ -117,14 +127,15 @@ impl Provider {
         match self {
             Provider::BLyricsRich | Provider::UnisonRich | Provider::BinimumRich => SyncKind::Syllable,
             Provider::UnisonWord | Provider::PortatoRich | Provider::MusixmatchRich | Provider::LrcredRich => SyncKind::Word,
-            Provider::BLyricsSynced
+            Provider::FileSynced
+            | Provider::BLyricsSynced
             | Provider::UnisonSynced
             | Provider::BinimumSynced
             | Provider::LrclibSynced
             | Provider::LegatoSynced
             | Provider::MusixmatchSynced
             | Provider::LrcredSynced => SyncKind::Line,
-            Provider::UnisonPlain | Provider::LrclibPlain => SyncKind::Unsynced,
+            Provider::FilePlain | Provider::UnisonPlain | Provider::LrclibPlain => SyncKind::Unsynced,
         }
     }
 }
@@ -182,7 +193,7 @@ pub struct Lyrics {
 }
 
 impl Lyrics {
-    fn new(provider: Provider, lines: Vec<Line>, language: Option<String>, songwriters: Vec<String>) -> Option<Self> {
+    pub(crate) fn new(provider: Provider, lines: Vec<Line>, language: Option<String>, songwriters: Vec<String>) -> Option<Self> {
         if lines.is_empty() {
             return None;
         }

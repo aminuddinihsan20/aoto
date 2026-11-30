@@ -36,4 +36,36 @@ final class StorageLogic {
         }
         return by;
     }
+
+    /**
+     * The document that would hold a music file's lyrics: the same id with `.lrc` in place
+     * of its extension. Null for an id with no extension to replace (nothing to look for).
+     */
+    static String lyricsBeside(String documentId) {
+        if (documentId == null) {
+            return null;
+        }
+        int dot = documentId.lastIndexOf('.');
+        int slash = Math.max(documentId.lastIndexOf('/'), documentId.lastIndexOf(':'));
+        if (dot <= slash + 1 || dot == documentId.length() - 1) {
+            return null;
+        }
+        return documentId.substring(0, dot) + ".lrc";
+    }
+
+    /** A text file's bytes as text: UTF-16 when it opens with that mark, else UTF-8. */
+    static String decodeText(byte[] bytes) {
+        java.nio.charset.Charset charset = java.nio.charset.StandardCharsets.UTF_8;
+        int from = 0;
+        if (bytes.length >= 2 && (bytes[0] & 0xff) == 0xff && (bytes[1] & 0xff) == 0xfe) {
+            charset = java.nio.charset.StandardCharsets.UTF_16LE;
+            from = 2;
+        } else if (bytes.length >= 2 && (bytes[0] & 0xff) == 0xfe && (bytes[1] & 0xff) == 0xff) {
+            charset = java.nio.charset.StandardCharsets.UTF_16BE;
+            from = 2;
+        } else if (bytes.length >= 3 && (bytes[0] & 0xff) == 0xef && (bytes[1] & 0xff) == 0xbb && (bytes[2] & 0xff) == 0xbf) {
+            from = 3;
+        }
+        return new String(bytes, from, bytes.length - from, charset);
+    }
 }

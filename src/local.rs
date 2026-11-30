@@ -381,6 +381,28 @@ pub fn rescan(folder_uri: &str) -> Result<usize, String> {
     Ok(found.len())
 }
 
+/// The lyrics a local song's file carries: a `.lrc` file beside it first (the listener
+/// put it there on purpose), else what is in its tag. Blocks while the phone hands the
+/// file over, so run it off the UI thread. `None` when `id` isn't a local song or has none.
+pub fn lyrics(id: &str) -> Option<crate::lyrics::Lyrics> {
+    if !is_local(id) {
+        return None;
+    }
+    let (uri, duration_ms) = {
+        let lib = LIBRARY.read().unwrap_or_else(|e| e.into_inner());
+        let file = lib.folders.iter().flat_map(|f| f.files.iter()).find(|f| song_id(&f.uri) == id)?;
+        (file.uri.clone(), file.duration_ms as i32)
+    };
+    let beside = crate::platform::call("sidecar-lrc", &uri, Duration::from_secs(20)).ok().filter(|t| !t.trim().is_empty());
+    let text = beside.or_else(|| {
+        let path = crate::platform::call("fetch", &uri, Duration::from_secs(120)).ok()?;
+        crate::file_lyrics::in_tag(&std::fs::read(path).ok()?)
+    })?;
+    let found = crate::file_lyrics::lyrics(&text, duration_ms);
+    log::info!("{id}: lyrics from the file: {}", found.as_ref().map_or("none it can use", |l| l.provider.key()));
+    found
+}
+
 /// A local song's audio, as a complete buffer for playback, or `None` when `id` isn't one.
 pub fn open(id: &str) -> Option<Arc<Shared>> {
     if !is_local(id) {

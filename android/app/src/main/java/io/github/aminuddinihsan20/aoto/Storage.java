@@ -167,6 +167,39 @@ final class Storage {
         }
     }
 
+    /**
+     * The text of the `.lrc` file beside a music file (same folder, same name), or "" when
+     * there is none: lyrics the listener keeps next to their songs. At most a megabyte is read.
+     */
+    static void sidecarLyrics(final Context context, final String docUri, final Done done) {
+        new Thread(() -> {
+            String text = "";
+            try {
+                Uri doc = Uri.parse(docUri);
+                String beside = StorageLogic.lyricsBeside(DocumentsContract.getDocumentId(doc));
+                if (beside != null) {
+                    Uri tree = DocumentsContract.buildTreeDocumentUri(doc.getAuthority(), DocumentsContract.getTreeDocumentId(doc));
+                    Uri lrc = DocumentsContract.buildDocumentUriUsingTree(tree, beside);
+                    try (InputStream in = context.getContentResolver().openInputStream(lrc)) {
+                        if (in != null) {
+                            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                            byte[] buffer = new byte[16384];
+                            int n;
+                            while (out.size() < (1 << 20) && (n = in.read(buffer)) > 0) {
+                                out.write(buffer, 0, n);
+                            }
+                            text = StorageLogic.decodeText(out.toByteArray());
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                // No such file, or it can't be read: the song has no lyrics beside it.
+                text = "";
+            }
+            done.finish(true, text);
+        }, "storage-lyrics").start();
+    }
+
     /** Copy a document into the app's cache, where the app can read it as a file; answers its path. */
     static void fetch(final Context context, final String docUri, final Done done) {
         new Thread(() -> {

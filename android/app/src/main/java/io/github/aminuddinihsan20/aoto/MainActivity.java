@@ -268,6 +268,9 @@ public class MainActivity extends GameActivity {
             case "fetch":
                 Storage.fetch(this, arg, done);
                 break;
+            case "sidecar-lrc":
+                Storage.sidecarLyrics(this, arg, done);
+                break;
             case "export": {
                 String[] e = arg.split("\u001e", 4);
                 if (e.length < 4) {

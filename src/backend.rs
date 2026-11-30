@@ -1107,6 +1107,13 @@ impl Backend {
         if let Ok(fail) = std::env::var("YTM_LYRICS_FAIL") {
             set.sources.retain(|l| !fail.split(',').any(|k| k.trim() == l.provider.key()));
         }
+        // A song from the phone: what its file carries leads what was found online.
+        if crate::local::is_local(&t.id) {
+            let id = t.id.clone();
+            if let Ok(Some(own)) = tokio::task::spawn_blocking(move || crate::local::lyrics(&id)).await {
+                set.sources.insert(0, own);
+            }
+        }
         set
     }
 

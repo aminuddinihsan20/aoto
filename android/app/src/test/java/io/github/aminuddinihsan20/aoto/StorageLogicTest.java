@@ -10,6 +10,8 @@ public final class StorageLogicTest {
             StorageLogicTest::another_file_or_a_changed_one_gets_another,
             StorageLogicTest::the_name_is_a_plain_file_name,
             StorageLogicTest::a_large_picture_is_read_smaller_but_never_below_the_side_wanted,
+            StorageLogicTest::the_lyrics_file_is_the_song_with_lrc_for_its_extension,
+            StorageLogicTest::a_lyrics_file_is_read_as_utf8_or_utf16,
         };
         for (Runnable t : tests) {
             t.run();
@@ -57,5 +59,27 @@ public final class StorageLogicTest {
             int by = StorageLogic.sample(w, w / 2, 600);
             check(by >= 1 && (by == 1 || w / by >= 600), w + " shrunk by " + by + " is below the side");
         }
+    }
+
+    static void the_lyrics_file_is_the_song_with_lrc_for_its_extension() {
+        check("primary:Music/hi-ress/Dear God.lrc".equals(StorageLogic.lyricsBeside("primary:Music/hi-ress/Dear God.flac")), "a flac");
+        check("primary:Music/a.b/01. Song.lrc".equals(StorageLogic.lyricsBeside("primary:Music/a.b/01. Song.mp3")), "dots in the name and the folder");
+        check("1A2B-3C4D:song.lrc".equals(StorageLogic.lyricsBeside("1A2B-3C4D:song.m4a")), "at a card's root");
+        check(StorageLogic.lyricsBeside("primary:Music/a.b/noextension") == null, "no extension: only the folder has a dot");
+        check(StorageLogic.lyricsBeside("primary:Music/.hidden") == null, "a name that is only an extension");
+        check(StorageLogic.lyricsBeside("primary:Music/song.") == null && StorageLogic.lyricsBeside(null) == null, "nothing to replace");
+    }
+
+    static void a_lyrics_file_is_read_as_utf8_or_utf16() throws RuntimeException {
+        String text = "[00:01.00]\u3053\u3093\u306b\u3061\u306f";
+        java.nio.charset.Charset utf8 = java.nio.charset.StandardCharsets.UTF_8;
+        check(text.equals(StorageLogic.decodeText(text.getBytes(utf8))), "plain UTF-8");
+        byte[] marked = ("\ufeff" + text).getBytes(utf8);
+        check(text.equals(StorageLogic.decodeText(marked)), "UTF-8 with its mark");
+        byte[] le = ("\ufeff" + text).getBytes(java.nio.charset.StandardCharsets.UTF_16LE);
+        check(text.equals(StorageLogic.decodeText(le)), "UTF-16, little end first");
+        byte[] be = ("\ufeff" + text).getBytes(java.nio.charset.StandardCharsets.UTF_16BE);
+        check(text.equals(StorageLogic.decodeText(be)), "UTF-16, big end first");
+        check("".equals(StorageLogic.decodeText(new byte[0])), "an empty file");
     }
 }
