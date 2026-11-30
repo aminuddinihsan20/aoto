@@ -429,7 +429,9 @@ pub(crate) mod tests {
         let file = std::fs::read(dir.join("in.flac")).unwrap();
         let cover = std::fs::read(dir.join("cover.jpg")).unwrap();
         let artists = vec!["Aoto".to_owned()];
-        let out = write(&file, &Tags { title: "Pictured", artists: &artists, album: Some("Test album"), track_nr: Some(1), cover: Some(&cover), lyrics: None }).unwrap();
+        // With a `lyrics.txt` there too, its text goes in the tag.
+        let lyrics = std::fs::read_to_string(dir.join("lyrics.txt")).ok();
+        let out = write(&file, &Tags { title: "Pictured", artists: &artists, album: Some("Test album"), track_nr: Some(1), cover: Some(&cover), lyrics: lyrics.as_deref() }).unwrap();
         std::fs::write(dir.join("pictured.flac"), out).unwrap();
     }
 
