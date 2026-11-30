@@ -596,6 +596,8 @@ pub struct LocalFile {
     /// Where the activity saved the picture the file carries (a path on the phone);
     /// empty when the file has none.
     pub cover: String,
+    /// When the file was last changed, in ms since 1970; 0 when the phone doesn't say.
+    pub modified_ms: u64,
 }
 
 impl LocalFile {
@@ -613,6 +615,7 @@ impl LocalFile {
                     size: f.next()?.parse().ok()?,
                     // Newer than the rest: a listing without it has no pictures.
                     cover: f.next().unwrap_or_default().to_owned(),
+                    modified_ms: f.next().and_then(|v| v.parse().ok()).unwrap_or(0),
                 })
             })
             .collect()
@@ -946,7 +949,7 @@ mod tests {
         let text = "content://t/a\u{1f}Tabun\u{1f}YOASOBI\u{1f}THE BOOK\u{1f}261000\u{1f}123456\ncontent://t/b\u{1f}\u{1f}\u{1f}\u{1f}0\u{1f}9\nbroken line\n";
         let files = LocalFile::parse_list(text);
         assert_eq!(files.len(), 2, "a line without all its fields is skipped");
-        assert_eq!(files[0], LocalFile { uri: "content://t/a".into(), title: "Tabun".into(), artist: "YOASOBI".into(), album: "THE BOOK".into(), duration_ms: 261_000, size: 123_456, cover: String::new() });
+        assert_eq!(files[0], LocalFile { uri: "content://t/a".into(), title: "Tabun".into(), artist: "YOASOBI".into(), album: "THE BOOK".into(), duration_ms: 261_000, size: 123_456, cover: String::new(), modified_ms: 0 });
         assert_eq!(files[1].title, "");
     }
 

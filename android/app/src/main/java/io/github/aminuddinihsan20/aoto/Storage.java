@@ -55,11 +55,11 @@ final class Storage {
         }
         ContentResolver resolver = context.getContentResolver();
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId);
-        String[] columns = {DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE};
+        String[] columns = {DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED};
         List<String[]> found = new ArrayList<>();
         try (Cursor c = resolver.query(children, columns, null, null, null)) {
             while (c != null && c.moveToNext()) {
-                found.add(new String[] {c.getString(0), c.getString(1), c.getString(2), String.valueOf(c.isNull(3) ? 0 : c.getLong(3))});
+                found.add(new String[] {c.getString(0), c.getString(1), c.getString(2), String.valueOf(c.isNull(3) ? 0 : c.getLong(3)), String.valueOf(c.isNull(4) ? 0 : c.getLong(4))});
             }
         } catch (Exception e) {
             return;
@@ -69,7 +69,8 @@ final class Storage {
                 walk(context, tree, f[0], depth + 1, out);
             } else if (isAudio(f[1], f[2])) {
                 Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, f[0]);
-                out.append(describe(context, doc, f[1], f[3])).append('\n');
+                // After the picture: when the file was last changed (ms), for "recently added".
+                out.append(describe(context, doc, f[1], f[3])).append(FIELD).append(f[4]).append('\n');
             }
         }
     }

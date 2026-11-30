@@ -36,6 +36,9 @@ pub struct File {
     /// The picture the file carries, saved on the phone (a path); empty when it has none.
     #[serde(default)]
     pub cover: String,
+    /// When the file was last changed, in ms since 1970 (0: not known).
+    #[serde(default)]
+    pub modified_ms: u64,
 }
 
 /// A folder as the pages list it.
@@ -157,7 +160,7 @@ impl Library {
         let Some(folder) = self.folders.iter_mut().find(|f| f.uri == uri) else { return };
         folder.files = found
             .iter()
-            .map(|f| File { uri: f.uri.clone(), title: f.title.clone(), artist: f.artist.clone(), album: f.album.clone(), duration_ms: f.duration_ms, cover: f.cover.clone() })
+            .map(|f| File { uri: f.uri.clone(), title: f.title.clone(), artist: f.artist.clone(), album: f.album.clone(), duration_ms: f.duration_ms, cover: f.cover.clone(), modified_ms: f.modified_ms })
             .collect();
         // By artist, album, then title: a folder reads like a shelf.
         folder.files.sort_by_cached_key(sort_key);
@@ -271,6 +274,70 @@ pub fn albums() -> Vec<AlbumInfo> {
     LIBRARY.read().unwrap_or_else(|e| e.into_inner()).albums()
 }
 
+/// When each song's file was last changed (ms since 1970), by the song's id.
+pub fn modified() -> std::collections::HashMap<String, u64> {
+    let lib = LIBRARY.read().unwrap_or_else(|e| e.into_inner());
+    lib.folders.iter().flat_map(|f| f.files.iter()).map(|f| (song_id(&f.uri), f.modified_ms)).collect()
+}
+
+/// How a list of the phone's songs is ordered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Order {
+    /// As the page gives them (a folder's shelf order, an album's).
+    #[default]
+    Default,
+    Title,
+    Artist,
+    /// Newest file first.
+    Recent,
+}
+
+impl Order {
+    pub const ALL: [Order; 4] = [Order::Default, Order::Title, Order::Artist, Order::Recent];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Order::Default => "Default",
+            Order::Title => "Title",
+            Order::Artist => "Artist",
+            Order::Recent => "Recently added",
+        }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Order::Default => "default",
+            Order::Title => "title",
+            Order::Artist => "artist",
+            Order::Recent => "recent",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Order {
+        Order::ALL.into_iter().find(|o| o.code() == code).unwrap_or_default()
+    }
+}
+
+/// `songs` with only those `query` finds (in a title, an artist or an album, whatever the
+/// case; every word of it somewhere), in `order`. `modified`: each song's file time.
+pub fn arrange(mut songs: Vec<Track>, query: &str, order: Order, modified: &std::collections::HashMap<String, u64>) -> Vec<Track> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    if !words.is_empty() {
+        songs.retain(|t| {
+            let text = format!("{} {} {}", t.title, t.artist_line(), t.album.as_ref().map_or("", |a| a.name.as_str())).to_lowercase();
+            words.iter().all(|w| text.contains(w))
+        });
+    }
+    match order {
+        Order::Default => {}
+        Order::Title => songs.sort_by_cached_key(|t| t.title.to_lowercase()),
+        Order::Artist => songs.sort_by_cached_key(|t| (t.artist_line().to_lowercase(), t.title.to_lowercase())),
+        // (A stable sort: files of the same moment keep the order they came in.)
+        Order::Recent => songs.sort_by_key(|t| std::cmp::Reverse(modified.get(&t.id).copied().unwrap_or(0))),
+    }
+    songs
+}
+
 pub fn artists() -> Vec<ArtistInfo> {
     LIBRARY.read().unwrap_or_else(|e| e.into_inner()).artists()
 }
@@ -342,24 +409,43 @@ mod tests {
     use super::*;
 
     fn found(uri: &str, title: &str, artist: &str) -> LocalFile {
-        LocalFile { uri: uri.into(), title: title.into(), artist: artist.into(), album: String::new(), duration_ms: 200_000, size: 1, cover: String::new() }
+        LocalFile { uri: uri.into(), title: title.into(), artist: artist.into(), album: String::new(), duration_ms: 200_000, size: 1, cover: String::new(), modified_ms: 0 }
     }
 
     fn lib_with_two_folders() -> Library {
         let mut lib = Library::default();
         lib.add("content://t/jp", "primary:Music/Japanese");
         lib.add("content://t/en", "primary:Music/English");
-        let song = |uri: &str, title: &str, artist: &str, album: &str| LocalFile { uri: uri.into(), title: title.into(), artist: artist.into(), album: album.into(), duration_ms: 1000, size: 1, cover: String::new() };
+        let song = |uri: &str, title: &str, artist: &str, album: &str| LocalFile { uri: uri.into(), title: title.into(), artist: artist.into(), album: album.into(), duration_ms: 1000, size: 1, cover: String::new(), modified_ms: 0 };
         lib.set_files("content://t/jp", &[song("jp1", "Tabun", "YOASOBI", "THE BOOK"), song("jp2", "Yoru ni Kakeru", "YOASOBI", "THE BOOK"), song("jp3", "Single", "Aimer", "")]);
         lib.set_files("content://t/en", &[song("en1", "Hello", "Adele", "25"), song("en2", "Easy On Me", "Adele", "30"), song("en3", "Other", "X", "THE BOOK")]);
         lib
     }
 
     #[test]
+    fn songs_are_found_by_any_of_their_words_and_put_in_the_order_asked() {
+        let song = |id: &str, title: &str, artist: &str, album: &str| Track { id: id.into(), title: title.into(), artists: vec![Link { name: artist.into(), id: None }], album: Some(Link { name: album.into(), id: None }), duration: None, thumbs: Vec::new(), track_nr: None, plays: None, music_video: false };
+        let all = vec![song("1", "Tabun", "YOASOBI", "THE BOOK"), song("2", "Dear God", "Avenged Sevenfold", "Avenged Sevenfold"), song("3", "ao no waltz", "Eve", "Kaizin"), song("4", "Idol", "YOASOBI", "THE BOOK 3")];
+        let times = std::collections::HashMap::from([("1".to_owned(), 100), ("2".to_owned(), 400), ("3".to_owned(), 300)]);
+        let titles = |q: &str, o: Order| arrange(all.clone(), q, o, &times).into_iter().map(|t| t.title).collect::<Vec<_>>();
+        assert_eq!(titles("", Order::Default), ["Tabun", "Dear God", "ao no waltz", "Idol"], "as they came");
+        assert_eq!(titles("", Order::Title), ["ao no waltz", "Dear God", "Idol", "Tabun"], "whatever the case");
+        assert_eq!(titles("", Order::Artist), ["Dear God", "ao no waltz", "Idol", "Tabun"]);
+        assert_eq!(titles("", Order::Recent), ["Dear God", "ao no waltz", "Tabun", "Idol"], "newest first, the undated last");
+        // In a title, an artist or an album; every word has to be somewhere.
+        assert_eq!(titles("yoasobi", Order::Title), ["Idol", "Tabun"]);
+        assert_eq!(titles("BOOK 3", Order::Default), ["Idol"]);
+        assert_eq!(titles("  dear   sevenfold ", Order::Default), ["Dear God"]);
+        assert!(titles("nothing like it", Order::Default).is_empty());
+        assert_eq!(Order::from_code("recent"), Order::Recent);
+        assert_eq!(Order::from_code("?"), Order::Default);
+    }
+
+    #[test]
     fn artists_are_listed_by_name_with_their_songs_albums_and_a_cover() {
         let mut lib = Library::default();
         lib.folders.push(Folder { uri: "content://tree/a".into(), label: "primary:Music".into(), files: Vec::new() });
-        let song = |uri: &str, title: &str, artist: &str, album: &str, cover: &str| LocalFile { uri: uri.into(), title: title.into(), artist: artist.into(), album: album.into(), duration_ms: 1000, size: 1, cover: cover.into() };
+        let song = |uri: &str, title: &str, artist: &str, album: &str, cover: &str| LocalFile { uri: uri.into(), title: title.into(), artist: artist.into(), album: album.into(), duration_ms: 1000, size: 1, cover: cover.into(), modified_ms: 0 };
         lib.set_files(
             "content://tree/a",
             &[
@@ -486,11 +572,11 @@ mod tests {
 
     #[test]
     fn a_file_becomes_a_song_with_what_its_tags_say() {
-        let f = File { uri: "content://t/1".into(), title: "Tabun".into(), artist: "YOASOBI".into(), album: "THE BOOK".into(), duration_ms: 261_500, cover: "/data/covers/a.jpg".into() };
+        let f = File { uri: "content://t/1".into(), title: "Tabun".into(), artist: "YOASOBI".into(), album: "THE BOOK".into(), duration_ms: 261_500, cover: "/data/covers/a.jpg".into(), modified_ms: 0 };
         let t = track_of(&f);
         assert_eq!((t.title.as_str(), t.artist_line().as_str(), t.duration), ("Tabun", "YOASOBI", Some(261)));
         assert_eq!(t.album.map(|a| a.name), Some("THE BOOK".to_owned()));
-        let bare = track_of(&File { uri: "u".into(), title: "x".into(), artist: String::new(), album: String::new(), duration_ms: 0, cover: String::new() });
+        let bare = track_of(&File { uri: "u".into(), title: "x".into(), artist: String::new(), album: String::new(), duration_ms: 0, cover: String::new(), modified_ms: 0 });
         assert!(bare.artists.is_empty() && bare.album.is_none() && bare.duration.is_none());
     }
 

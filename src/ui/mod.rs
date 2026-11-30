@@ -567,6 +567,9 @@ pub struct App {
 
     // now playing
     np_open: bool,
+    /// What is typed to find a song among the phone's music, and how they are ordered.
+    local_query: String,
+    local_order: crate::local::Order,
     /// Phone: the song and the destinations share one card at the foot of the screen
     /// (Settings › Appearance › Navigation), not a bar with the mini player over it.
     dock: bool,
@@ -960,6 +963,8 @@ impl App {
             wheel_mods: egui::Modifiers::NONE,
             np_open: false,
             np_pull: 0.0,
+            local_query: String::new(),
+            local_order: crate::local::Order::from_code(&get("local_order").unwrap_or_default()),
             dock: get("dock").is_none_or(|v| v == "1"),
             // The phone's player opens on the artwork: the lyrics are a panel opened from it.
             np_tab: if crate::platform::phone() || get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
@@ -1869,6 +1874,7 @@ impl eframe::App for App {
         }
         storage.set_string("launcher_icon", self.launcher_icon.code.to_owned());
         storage.set_string("dock", b(self.dock));
+        storage.set_string("local_order", self.local_order.code().to_owned());
         if dev_var("YTM_APPEARANCE").is_none() {
             storage.set_string("appearance", self.appearance.key().to_owned());
             storage.set_string("pure_black", b(self.pure_black));

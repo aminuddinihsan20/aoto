@@ -2503,6 +2503,26 @@ pub(super) fn local_song_page(app: &mut App, ui: &mut Ui, title: &str, sub: &str
         ui.label(RichText::new("No music here.").font(Type::BodyLarge.font()).color(theme::text()));
         return;
     }
+    // Find a song, and choose the order: what plays and what is listed follow both.
+    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), m3::SEARCH_BAR_H), Sense::hover());
+    m3::search_bar(ui, bar, &mut app.local_query, "Find a song, artist or album", 0.0);
+    ui.add_space(8.0);
+    egui::ScrollArea::horizontal().id_salt("local-order").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for order in crate::local::Order::ALL {
+                if m3::filter_chip(ui, order.label(), app.local_order == order).clicked() {
+                    app.local_order = order;
+                }
+            }
+        });
+    });
+    ui.add_space(10.0);
+    let songs = crate::local::arrange(songs, &app.local_query, app.local_order, &crate::local::modified());
+    if songs.is_empty() {
+        ui.label(RichText::new("No song here matches that.").font(Type::BodyLarge.font()).color(theme::text_dim()));
+        return;
+    }
     play_shuffle(app, ui, &songs);
     ui.add_space(8.0);
     let rows = Rows::new(app, now);
