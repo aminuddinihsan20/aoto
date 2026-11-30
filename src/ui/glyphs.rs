@@ -57,6 +57,71 @@ pub const HISTORY: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-history
 pub const EQUALIZER: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-equalizer.png");
 pub const ACCOUNT: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-account.png");
 pub const FOLDER: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-folder.png");
+// The app's own shapes for the icon font's marks (menus, buttons, rows).
+const OWN_X: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-close.png");
+const OWN_CHEVRON_RIGHT: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-chevron-right.png");
+const OWN_CHEVRON_LEFT: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-chevron-left.png");
+const OWN_CHEVRON_DOWN: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-chevron-down.png");
+const OWN_CHEVRON_UP: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-chevron-up.png");
+const OWN_CHECK: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-check.png");
+const OWN_LIST_PLUS: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-list-plus.png");
+const OWN_LIST_MINUS: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-list-minus.png");
+const OWN_LIST_CHECKS: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-list-check.png");
+const OWN_HEADPHONES: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-headphones.png");
+const OWN_RADIO: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-radio.png");
+const OWN_TRASH_2: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-trash.png");
+const OWN_LOG_OUT: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-logout.png");
+const OWN_UPLOAD: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-upload.png");
+const OWN_COPY: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-copy.png");
+const OWN_THUMBS_DOWN: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-thumbs-down.png");
+const OWN_PIN: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-pin.png");
+const OWN_USERS: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-users.png");
+const OWN_CROWN: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-crown.png");
+const OWN_HEART: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-heart.png");
+
+/// The app's own drawing of one of the icon font's marks, where it has one: the phone
+/// draws that instead of the font's thin-lined glyph, so every icon is of one family.
+pub fn own(glyph: char) -> Option<&'static [u8]> {
+    use crate::theme::icon;
+    Some(match glyph {
+        icon::X => OWN_X,
+        icon::CHEVRON_RIGHT => OWN_CHEVRON_RIGHT,
+        icon::CHEVRON_LEFT => OWN_CHEVRON_LEFT,
+        icon::CHEVRON_DOWN => OWN_CHEVRON_DOWN,
+        icon::CHEVRON_UP => OWN_CHEVRON_UP,
+        icon::CHECK => OWN_CHECK,
+        icon::LIST_PLUS => OWN_LIST_PLUS,
+        icon::LIST_MINUS => OWN_LIST_MINUS,
+        icon::LIST_CHECKS => OWN_LIST_CHECKS,
+        icon::HEADPHONES => OWN_HEADPHONES,
+        icon::RADIO => OWN_RADIO,
+        icon::TRASH_2 => OWN_TRASH_2,
+        icon::LOG_OUT => OWN_LOG_OUT,
+        icon::UPLOAD => OWN_UPLOAD,
+        icon::COPY => OWN_COPY,
+        icon::THUMBS_DOWN => OWN_THUMBS_DOWN,
+        icon::PIN => OWN_PIN,
+        icon::USERS => OWN_USERS,
+        icon::CROWN => OWN_CROWN,
+        icon::HEART => OWN_HEART,
+        icon::PLAY => PLAY,
+        icon::PAUSE => PAUSE,
+        icon::SHUFFLE => SHUFFLE,
+        icon::SEARCH => DOCK_SEARCH,
+        icon::DOWNLOAD => DOCK_DOWNLOADS,
+        icon::MUSIC => NOTE,
+        icon::LIST_MUSIC => QUEUE,
+        icon::LINK => LINK,
+        icon::FOLDER_OPEN => FOLDER,
+        icon::CIRCLE_USER | icon::USER => ACCOUNT,
+        icon::HISTORY => HISTORY,
+        icon::SPARKLES => SPARKLES,
+        icon::LIBRARY => DOCK_LIBRARY,
+        icon::ELLIPSIS_VERTICAL => MORE,
+        _ => return None,
+    })
+}
+
 /// A music note: what stands where a cover would, on a song or a folder with none.
 pub const NOTE: &[u8] = include_bytes!("../../assets/icon/glyphs/note.png");
 pub const WAVE: &[u8] = include_bytes!("../../assets/icon/glyphs/wave.png");

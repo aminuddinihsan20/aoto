@@ -187,6 +187,12 @@ pub fn linked_text_look(
 }
 
 pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
+    // The phone draws the app's own shape for a mark that has one (see `glyphs::own`).
+    if super::m3::on()
+        && let Some(own) = super::glyphs::own(glyph)
+    {
+        return super::glyphs::draw(ui, center, size * 1.08, own, color);
+    }
     // Centred on the drawn shape: egui places these glyphs flush left in their box
     // (dropping the font's side bearing) and a little high, so box-centring is off.
     let g = ui.painter().layout_no_wrap(glyph.to_string(), theme::icon_font(size), color);
