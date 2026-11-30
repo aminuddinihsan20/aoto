@@ -93,6 +93,8 @@ pub enum Page {
     LocalFolder(String),
     /// One album of local music, across the folders (its key, see `local::album_key`).
     LocalAlbum(String),
+    /// The songs of one artist of the music on this phone (their name).
+    LocalArtist(String),
     /// Every local song of every folder, as one list.
     LocalSongs,
     /// The saved songs of an album or playlist that was downloaded whole (its id).
@@ -774,6 +776,7 @@ impl App {
             // Dev hook: YTM_LOCAL_TAB=albums|songs opens that view of the phone's Downloads.
             local_tab: match dev_var("YTM_LOCAL_TAB") {
                 Some("albums") => pages::LocalTab::Albums,
+                Some("artists") => pages::LocalTab::Artists,
                 Some("songs") => pages::LocalTab::Songs,
                 _ => pages::LocalTab::Folders,
             },
@@ -1018,6 +1021,7 @@ impl App {
             Ok("downloads") => app.go(Page::Downloads),
             Ok(p) if p.starts_with("local:") => app.go(Page::LocalFolder(p[6..].to_owned())),
             Ok("localsongs") => app.go(Page::LocalSongs),
+            Ok(p) if p.starts_with("localartist:") => app.go(Page::LocalArtist(p[12..].to_owned())),
             Ok(p) if p.starts_with("downloaded:") => app.go(Page::Downloaded(p[11..].to_owned())),
             Ok(p) if p.starts_with("localalbum:") => app.go(Page::LocalAlbum(p[11..].replace('|', "\u{1f}"))),
             Ok("settings") => app.go(Page::Settings),

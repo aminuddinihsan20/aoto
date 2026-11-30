@@ -31,7 +31,7 @@ impl Tab {
             Page::Home | Page::New => Tab::Home,
             Page::Search(_) => Tab::Search,
             Page::Library(_) => Tab::Library,
-            Page::Downloads | Page::LocalFolder(_) | Page::LocalAlbum(_) | Page::LocalSongs | Page::Downloaded(_) => Tab::Downloads,
+            Page::Downloads | Page::LocalFolder(_) | Page::LocalAlbum(_) | Page::LocalArtist(_) | Page::LocalSongs | Page::Downloaded(_) => Tab::Downloads,
             Page::Album(_) | Page::Playlist(_) | Page::Artist(_) | Page::Settings | Page::SettingsCategory(_) | Page::Transfer | Page::Equalizer | Page::Stats => last,
         }
     }

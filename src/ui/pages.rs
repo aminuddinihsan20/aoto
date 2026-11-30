@@ -83,6 +83,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Transfer => super::transfer::page(app, ui, now),
             Page::LocalFolder(uri) => local_folder(app, ui, uri, now),
             Page::LocalAlbum(key) => local_album(app, ui, key, now),
+            Page::LocalArtist(name) => local_artist(app, ui, name, now),
             Page::LocalSongs => local_songs(app, ui, now),
             Page::Downloaded(id) => super::downloading::saved_page(app, ui, id, now),
             Page::Equalizer => super::equalizer::page(app, ui),
@@ -2225,6 +2226,7 @@ fn downloads_phone(app: &mut App, ui: &mut Ui, now: f64) {
     match app.local_tab {
         LocalTab::Folders => folder_list(app, ui),
         LocalTab::Albums => album_list(app, ui),
+        LocalTab::Artists => artist_list(app, ui),
         LocalTab::Songs => song_preview(app, ui),
     }
     ui.add_space(20.0);
@@ -2349,12 +2351,13 @@ fn storage_card(app: &mut App, ui: &mut Ui, count: usize) {
 pub enum LocalTab {
     Folders,
     Albums,
+    Artists,
     Songs,
 }
 
 /// Folder / Album / Song as a row of connected buttons.
 fn local_tabs(app: &mut App, ui: &mut Ui) {
-    const TABS: [(LocalTab, &str); 3] = [(LocalTab::Folders, "Folder"), (LocalTab::Albums, "Album"), (LocalTab::Songs, "Song")];
+    const TABS: [(LocalTab, &str); 4] = [(LocalTab::Folders, "Folder"), (LocalTab::Albums, "Album"), (LocalTab::Artists, "Artist"), (LocalTab::Songs, "Song")];
     let chosen = TABS.iter().position(|(tab, _)| *tab == app.local_tab).unwrap_or(0);
     if let Some(i) = m3::segmented(ui, &TABS.map(|(_, label)| label), chosen) {
         app.local_tab = TABS[i].0;
@@ -2385,36 +2388,57 @@ fn folder_tiles(width: f32, count: usize) -> (f32, Vec<egui::Pos2>) {
 /// The room under a folder's cover: its name over its number of songs.
 const FOLDER_TEXT_H: f32 = 56.0;
 
-fn folder_list(app: &mut App, ui: &mut Ui) {
+/// One tile of a grid of covers: its name, the line under it, and its picture (a music
+/// note stands in for none). `round`: a disc, for an artist.
+struct CoverTile<'a> {
+    name: &'a str,
+    sub: String,
+    cover: &'a [crate::model::Thumb],
+    round: bool,
+}
+
+/// Tiles two to a row, each a cover over its name. Answers the one tapped.
+fn cover_grid(ui: &mut Ui, key: &str, tiles: &[CoverTile]) -> Option<usize> {
     use crate::material::Type;
-    let folders = crate::local::folders();
     let m = crate::material::scheme();
-    let (side, at) = folder_tiles(ui.available_width(), folders.len());
+    let (side, at) = folder_tiles(ui.available_width(), tiles.len());
     let height = at.last().map_or(0.0, |p| p.y + side + FOLDER_TEXT_H);
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    for (i, (f, at)) in folders.iter().zip(at).enumerate() {
+    let mut tapped = None;
+    for (i, (t, at)) in tiles.iter().zip(at).enumerate() {
         let cover = Rect::from_min_size(area.min + at.to_vec2(), Vec2::splat(side));
         let tile = cover.with_max_y(cover.bottom() + FOLDER_TEXT_H);
         if !ui.is_rect_visible(tile) {
             continue;
         }
-        let resp = named(ui.interact(tile, ui.scope_id().with(("folder-tile", i)), Sense::click()), &f.name);
-        let radius = m3::round(crate::material::shape::CARD);
-        if f.cover.is_empty() {
-            // No song in it carries a picture: a music note stands in, as on a song without one.
+        let resp = named(ui.interact(tile, ui.scope_id().with((key, i)), Sense::click()), t.name);
+        let radius = if t.round { side / 2.0 } else { m3::round(crate::material::shape::CARD) };
+        if t.cover.is_empty() {
+            // Nothing in it carries a picture: a music note stands in, as on a song without one.
             m3::plate(ui, cover, radius, m.surface_container_high, m3::Stack::None);
             super::glyphs::draw(ui, cover.center(), side * 0.36, super::glyphs::NOTE, m.on_surface_variant);
         } else {
-            paint_cover(ui, cover, &f.cover, radius, 1.0);
+            paint_cover(ui, cover, t.cover, radius, 1.0);
         }
         if resp.is_pointer_button_down_on() {
             ui.painter().rect_filled(cover, radius, m.on_surface.gamma_multiply(0.1));
         }
-        let sub = if app.scanning(&f.uri) { "Looking for music\u{2026}".to_owned() } else { count_text(f.songs, "song") };
-        m3::two_lines(ui, cover.left() + 4.0, cover.bottom() + FOLDER_TEXT_H / 2.0, side - 8.0, &f.name, Type::TitleMedium, m.on_surface, &sub, Type::BodyMedium, m.on_surface_variant);
+        m3::two_lines(ui, cover.left() + 4.0, cover.bottom() + FOLDER_TEXT_H / 2.0, side - 8.0, t.name, Type::TitleMedium, m.on_surface, &t.sub, Type::BodyMedium, m.on_surface_variant);
         if resp.clicked() {
-            app.actions.push(Action::Go(Page::LocalFolder(f.uri.clone())));
+            tapped = Some(i);
         }
+    }
+    tapped
+}
+
+fn folder_list(app: &mut App, ui: &mut Ui) {
+    let folders = crate::local::folders();
+    let tiles: Vec<CoverTile> = folders
+        .iter()
+        .map(|f| CoverTile { name: &f.name, sub: if app.scanning(&f.uri) { "Looking for music\u{2026}".to_owned() } else { count_text(f.songs, "song") }, cover: &f.cover, round: false })
+        .collect();
+    if let Some(i) = cover_grid(ui, "folder-tile", &tiles) {
+        app.actions.push(Action::Go(Page::LocalFolder(folders[i].uri.clone())));
     }
     if crate::platform::HAS_SAF {
         ui.add_space(4.0);
@@ -2424,18 +2448,35 @@ fn folder_list(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Albums across all the folders, as long cards.
+/// Albums across all the folders, as a grid of their covers.
 fn album_list(app: &mut App, ui: &mut Ui) {
     let albums = crate::local::albums();
     if albums.is_empty() {
         ui.label(RichText::new("No albums yet. Songs whose files name an album are grouped here.").font(crate::material::Type::BodyMedium.font()).color(theme::text_dim()));
         return;
     }
-    for (i, a) in albums.iter().enumerate() {
-        let sub = if a.artist.is_empty() { count_text(a.songs, "song") } else { format!("{} \u{2022} {}", a.artist, count_text(a.songs, "song")) };
-        if ui.push_id(("album-card", i), |ui| long_card(ui, icon::MUSIC, &a.name, &sub)).inner.clicked() {
-            app.actions.push(Action::Go(Page::LocalAlbum(a.key.clone())));
-        }
+    let tiles: Vec<CoverTile> = albums
+        .iter()
+        .map(|a| CoverTile { name: &a.name, sub: if a.artist.is_empty() { count_text(a.songs, "song") } else { a.artist.clone() }, cover: &a.cover, round: false })
+        .collect();
+    if let Some(i) = cover_grid(ui, "album-tile", &tiles) {
+        app.actions.push(Action::Go(Page::LocalAlbum(albums[i].key.clone())));
+    }
+}
+
+/// Artists across all the folders, as a grid of discs.
+fn artist_list(app: &mut App, ui: &mut Ui) {
+    let artists = crate::local::artists();
+    if artists.is_empty() {
+        ui.label(RichText::new("No artists yet. Songs whose files name an artist are grouped here.").font(crate::material::Type::BodyMedium.font()).color(theme::text_dim()));
+        return;
+    }
+    let tiles: Vec<CoverTile> = artists
+        .iter()
+        .map(|a| CoverTile { name: &a.name, sub: if a.albums > 0 { format!("{} \u{2022} {}", count_text(a.albums, "album"), count_text(a.songs, "song")) } else { count_text(a.songs, "song") }, cover: &a.cover, round: true })
+        .collect();
+    if let Some(i) = cover_grid(ui, "artist-tile", &tiles) {
+        app.actions.push(Action::Go(Page::LocalArtist(artists[i].name.clone())));
     }
 }
 
@@ -2482,6 +2523,13 @@ fn local_album(app: &mut App, ui: &mut Ui, key: &str, now: f64) {
         None => ("Album".to_owned(), String::new()),
     };
     local_song_page(app, ui, &name, &sub, songs, now);
+}
+
+/// One artist of the music on this phone: their songs, album by album.
+fn local_artist(app: &mut App, ui: &mut Ui, name: &str, now: f64) {
+    let songs = crate::local::artist_tracks(name);
+    let sub = count_text(songs.len(), "song");
+    local_song_page(app, ui, name, &sub, songs, now);
 }
 
 /// No downloads yet: a mark and a friendly line, instead of an empty list.

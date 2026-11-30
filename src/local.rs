@@ -112,6 +112,23 @@ pub struct AlbumInfo {
     pub songs: usize,
     /// The id of one of its songs, to take a name-matched look from.
     pub first_song: String,
+    /// The picture of the first of its songs that has one.
+    pub cover: Vec<crate::model::Thumb>,
+}
+
+/// An artist across all the folders.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArtistInfo {
+    pub name: String,
+    pub songs: usize,
+    pub albums: usize,
+    /// The picture of the first of their songs that has one.
+    pub cover: Vec<crate::model::Thumb>,
+}
+
+/// An artist is their name, ignoring case and the space round it.
+fn artist_key(artist: &str) -> String {
+    artist.trim().to_lowercase()
 }
 
 /// An album is its name and its artist, ignoring case.
@@ -160,12 +177,52 @@ impl Library {
         for f in self.folders.iter().flat_map(|f| f.files.iter()).filter(|f| !f.album.is_empty()) {
             let key = album_key(&f.album, &f.artist);
             match found.iter_mut().find(|a| a.key == key) {
-                Some(a) => a.songs += 1,
-                None => found.push(AlbumInfo { key, name: f.album.clone(), artist: f.artist.clone(), songs: 1, first_song: song_id(&f.uri) }),
+                Some(a) => {
+                    a.songs += 1;
+                    if a.cover.is_empty() {
+                        a.cover = cover_of(&f.cover);
+                    }
+                }
+                None => found.push(AlbumInfo { key, name: f.album.clone(), artist: f.artist.clone(), songs: 1, first_song: song_id(&f.uri), cover: cover_of(&f.cover) }),
             }
         }
         found.sort_by_cached_key(|a| (a.artist.to_lowercase(), a.name.to_lowercase()));
         found
+    }
+
+    /// Every artist a file names, by name; songs that name none are not under one.
+    fn artists(&self) -> Vec<ArtistInfo> {
+        let mut found: Vec<(String, ArtistInfo, Vec<String>)> = Vec::new();
+        for f in self.folders.iter().flat_map(|f| f.files.iter()).filter(|f| !f.artist.trim().is_empty()) {
+            let key = artist_key(&f.artist);
+            let at = match found.iter().position(|(k, ..)| *k == key) {
+                Some(at) => at,
+                None => {
+                    found.push((key, ArtistInfo { name: f.artist.trim().to_owned(), songs: 0, albums: 0, cover: Vec::new() }, Vec::new()));
+                    found.len() - 1
+                }
+            };
+            let (_, info, albums) = &mut found[at];
+            info.songs += 1;
+            if info.cover.is_empty() {
+                info.cover = cover_of(&f.cover);
+            }
+            let album = f.album.trim().to_lowercase();
+            if !album.is_empty() && !albums.contains(&album) {
+                albums.push(album);
+            }
+        }
+        let mut all: Vec<ArtistInfo> = found.into_iter().map(|(_, info, albums)| ArtistInfo { albums: albums.len(), ..info }).collect();
+        all.sort_by_cached_key(|a| a.name.to_lowercase());
+        all
+    }
+
+    /// One artist's songs, album by album.
+    fn artist_tracks(&self, artist: &str) -> Vec<Track> {
+        let key = artist_key(artist);
+        let mut files: Vec<&File> = self.folders.iter().flat_map(|f| f.files.iter()).filter(|f| artist_key(&f.artist) == key).collect();
+        files.sort_by_cached_key(|f| (f.album.to_lowercase(), f.title.to_lowercase()));
+        files.into_iter().map(track_of).collect()
     }
 
     /// One album's songs, in track order as the files sort.
@@ -212,6 +269,14 @@ pub fn all_tracks() -> Vec<Track> {
 
 pub fn albums() -> Vec<AlbumInfo> {
     LIBRARY.read().unwrap_or_else(|e| e.into_inner()).albums()
+}
+
+pub fn artists() -> Vec<ArtistInfo> {
+    LIBRARY.read().unwrap_or_else(|e| e.into_inner()).artists()
+}
+
+pub fn artist_tracks(artist: &str) -> Vec<Track> {
+    LIBRARY.read().unwrap_or_else(|e| e.into_inner()).artist_tracks(artist)
 }
 
 pub fn album_tracks(key: &str) -> Vec<Track> {
@@ -288,6 +353,32 @@ mod tests {
         lib.set_files("content://t/jp", &[song("jp1", "Tabun", "YOASOBI", "THE BOOK"), song("jp2", "Yoru ni Kakeru", "YOASOBI", "THE BOOK"), song("jp3", "Single", "Aimer", "")]);
         lib.set_files("content://t/en", &[song("en1", "Hello", "Adele", "25"), song("en2", "Easy On Me", "Adele", "30"), song("en3", "Other", "X", "THE BOOK")]);
         lib
+    }
+
+    #[test]
+    fn artists_are_listed_by_name_with_their_songs_albums_and_a_cover() {
+        let mut lib = Library::default();
+        lib.folders.push(Folder { uri: "content://tree/a".into(), label: "primary:Music".into(), files: Vec::new() });
+        let song = |uri: &str, title: &str, artist: &str, album: &str, cover: &str| LocalFile { uri: uri.into(), title: title.into(), artist: artist.into(), album: album.into(), duration_ms: 1000, size: 1, cover: cover.into() };
+        lib.set_files(
+            "content://tree/a",
+            &[
+                song("u1", "Idol", "YOASOBI", "THE BOOK 3", ""),
+                song("u2", "Tabun", "yoasobi ", "THE BOOK", "/c/tabun.jpg"),
+                song("u3", "Gunjou", "YOASOBI", "THE BOOK", ""),
+                song("u4", "Kaikai Kitan", "Eve", "Kaizin", "/c/eve.jpg"),
+                song("u5", "Untitled", "", "", "/c/x.jpg"),
+            ],
+        );
+        let artists = lib.artists();
+        assert_eq!(artists.iter().map(|a| (a.name.as_str(), a.songs, a.albums)).collect::<Vec<_>>(), [("Eve", 1, 1), ("YOASOBI", 3, 2)], "a song naming no artist is under none");
+        assert_eq!(artists[1].cover[0].url, "file:///c/tabun.jpg", "the first of their songs that has a picture");
+        // Their songs, album by album, whatever the case their name was written in.
+        let titles: Vec<String> = lib.artist_tracks("yoasobi").into_iter().map(|t| t.title).collect();
+        assert_eq!(titles, ["Gunjou", "Tabun", "Idol"]);
+        // An album wears the picture of whichever of its songs has one.
+        let book = lib.albums().into_iter().find(|a| a.name == "THE BOOK").unwrap();
+        assert_eq!((book.songs, book.cover[0].url.as_str()), (2, "file:///c/tabun.jpg"));
     }
 
     #[test]
