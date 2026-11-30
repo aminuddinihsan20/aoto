@@ -10,6 +10,7 @@ mod fullscreen;
 mod gapless;
 mod proxy;
 mod renderer;
+mod resample;
 mod art;
 mod audio;
 pub mod auto;

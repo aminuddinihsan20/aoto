@@ -13,6 +13,7 @@ use rodio::mixer::{Mixer, MixerSource};
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player};
 
 use crate::gapless::{Joined, Link, Slot};
+use crate::resample::Resampled;
 use crate::speed::{Clock, Stretch};
 use crate::stream::{self, Shared};
 
@@ -96,6 +97,9 @@ pub struct AudioStatus {
     latency_ms: AtomicU32,
     /// The sample rate the output device runs at; 0 while none is open.
     output_rate: AtomicU32,
+    /// The rate the app's mixer runs at (the first device's): every song is brought to
+    /// it before anything else is done to it. 0 until the mixer is made.
+    mix_rate: AtomicU32,
     /// The samples the output is handed: their bits, plus 0x100 when they are floats; 0 while none is open.
     output_format: AtomicU32,
     /// The output's buffer in ms; 0 when the device chose it and did not say.
@@ -208,6 +212,11 @@ impl AudioStatus {
     /// The sample rate the output device runs at; 0 while none is open.
     pub fn output_rate(&self) -> u32 {
         self.output_rate.load(Ordering::Relaxed)
+    }
+
+    /// The rate every song is converted to (see `crate::resample`); 0: none yet.
+    pub fn mix_rate(&self) -> u32 {
+        self.mix_rate.load(Ordering::Relaxed)
     }
 
     /// The samples the output is handed: their bit depth and whether they are floats.
@@ -798,8 +807,9 @@ fn build_seek(j: SeekJob, tx: &Sender<AudioCmd>, events: &Sender<AudioEvent>) {
     }
 }
 
-/// A song as a player plays it: at the listener's speed, metered and equalized.
-type Song = Meter<Stretch<TrackDecoder>>;
+/// A song as a player plays it: brought to the mixer's rate, at the listener's speed,
+/// metered and equalized.
+type Song = Meter<Stretch<Resampled<TrackDecoder>>>;
 
 /// The audio thread's hold on a song it gave a player: its fade-out control (see
 /// `Meter`), where in the song the sound is, and its volume normalization.
@@ -819,7 +829,9 @@ impl Default for Deck {
 /// `decoder` as a player plays it, and the audio thread's hold on it. Its running out
 /// is the song's end unless it was told to fade out or its download failed.
 fn song(decoder: TrackDecoder, status: &Arc<AudioStatus>, fade_in_ms: u32, mix: bool, shared: &Arc<Shared>) -> (Link<Song>, Deck) {
-    let stretch = Stretch::new(decoder, status.speed.clone());
+    // First of all to the rate the mixer runs at, properly (the mixer would only draw
+    // lines between samples); a song already at that rate is left exactly as it is.
+    let stretch = Stretch::new(Resampled::new(decoder, status.mix_rate()), status.speed.clone());
     let deck = Deck { fade_out: Arc::default(), clock: stretch.clock(), gain: Arc::new(AtomicU32::new(norm_gain(status, Some(shared)).to_bits())) };
     let source = Meter::new(stretch, status.clone(), fade_in_ms, deck.fade_out.clone(), mix, shared.tempo.clone()).with_gain(deck.gain.clone());
     let (out, stream) = (deck.fade_out.clone(), shared.clone());
@@ -951,6 +963,7 @@ impl Output {
         let channels = config.as_ref().and_then(|c| std::num::NonZero::new(c.channels())).unwrap_or(std::num::NonZero::new(2).unwrap());
         let rate = config.as_ref().and_then(|c| std::num::NonZero::new(c.sample_rate())).unwrap_or(std::num::NonZero::new(48_000).unwrap());
         let (mixer, source) = rodio::mixer::mixer(channels, rate);
+        status.mix_rate.store(rate.get(), Ordering::Relaxed);
         let lost = Arc::new(AtomicBool::new(false));
         let mut out = Self {
             mixer,
@@ -2116,6 +2129,30 @@ mod tests {
     /// A sample of a `pcm_song` as it plays.
     fn heard(level: i16) -> f32 {
         level as f32 / 32768.0
+    }
+
+    /// A song is brought to the mixer's rate before it plays, and one already at that
+    /// rate is not touched.
+    #[test]
+    fn a_song_plays_at_the_mixers_rate_and_one_already_there_is_left_alone() {
+        use rodio::Source;
+        let s = pcm_song(8000, 4800, None);
+        // The mixer at the song's own 48 kHz: every sample as it is in the file.
+        let same = Arc::new(AudioStatus::default());
+        same.mix_rate.store(48_000, Ordering::Relaxed);
+        let (link, _) = song(pcm_decoder(&s), &same, 0, false, &s);
+        assert_eq!(link.source.sample_rate().get(), 48_000);
+        let out: Vec<f32> = link.source.collect();
+        assert_eq!(out.len(), 4800 * 2);
+        assert!(out.iter().all(|x| *x == heard(8000)), "bit for bit");
+        // The mixer at 44.1 kHz: the same tenth of a second, at that rate, at the same level.
+        let other = Arc::new(AudioStatus::default());
+        other.mix_rate.store(44_100, Ordering::Relaxed);
+        let (link, _) = song(pcm_decoder(&s), &other, 0, false, &s);
+        assert_eq!(link.source.sample_rate().get(), 44_100);
+        let out: Vec<f32> = link.source.collect();
+        assert_eq!(out.len(), 4410 * 2);
+        assert!(out[1000..out.len() - 1000].iter().all(|x| (x - heard(8000)).abs() < 1e-4));
     }
 
     #[test]

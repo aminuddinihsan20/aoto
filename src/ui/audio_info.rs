@@ -140,8 +140,18 @@ pub(super) fn stages(f: &Facts) -> Vec<Stage> {
         None => "To 32-bit float".to_owned(),
     }];
 
-    // What is done to the sound, at the song's own rate.
-    let mut dsp = vec![format!("{} · 32-bit float", rate_text(s.sample_rate))];
+    // To the output's rate first, when it is not the song's; everything after runs at that.
+    let resample = if f.output_rate == 0 {
+        vec!["No output is open".to_owned()]
+    } else if f.output_rate == s.sample_rate {
+        vec![format!("None: the output runs at {} too", rate_text(s.sample_rate))]
+    } else {
+        vec![format!("{} → {}", rate_text(s.sample_rate), rate_text(f.output_rate)), "Band-limited (windowed sinc, 80 dB), no delay".to_owned()]
+    };
+    let dsp_rate = if f.output_rate == 0 { s.sample_rate } else { f.output_rate };
+
+    // What is done to the sound, at the output's rate.
+    let mut dsp = vec![format!("{} · 32-bit float", rate_text(dsp_rate))];
     match f.eq {
         Some((preset, bands)) => {
             dsp.push(format!("Equalizer: {preset} · 7 bands, Q 1.0"));
@@ -168,15 +178,6 @@ pub(super) fn stages(f: &Facts) -> Vec<Stage> {
     }
     dsp.extend(f.between.clone());
     dsp.push("No limiter: a boost turns the whole song down instead".to_owned());
-
-    // To the output's rate, when it is not the song's.
-    let resample = if f.output_rate == 0 {
-        vec!["No output is open".to_owned()]
-    } else if f.output_rate == s.sample_rate {
-        vec![format!("None: the output runs at {} too", rate_text(s.sample_rate))]
-    } else {
-        vec![format!("{} → {}", rate_text(s.sample_rate), rate_text(f.output_rate)), "Linear interpolation (basic quality)".to_owned()]
-    };
 
     let mut volume = vec!["Aoto plays at full: the phone's volume does the rest".to_owned()];
     volume.extend(f.volume.filter(|(_, most)| *most > 0).map(|(now, most)| format!("Phone volume: {now} of {most}")));
@@ -216,8 +217,8 @@ pub(super) fn stages(f: &Facts) -> Vec<Stage> {
     vec![
         Stage { title: "Track", lines: track },
         Stage { title: "Decoder", lines: decoder },
-        Stage { title: "DSP", lines: dsp },
         Stage { title: "Resampler", lines: resample },
+        Stage { title: "DSP", lines: dsp },
         Stage { title: "Volume", lines: volume },
         Stage { title: "Output", lines: output },
         Stage { title: "Output device", lines: device },
@@ -370,8 +371,8 @@ mod tests {
     fn the_path_runs_in_the_order_the_sound_takes_it() {
         let s = flac();
         let titles: Vec<_> = stages(&plain(&s)).iter().map(|s| s.title).collect();
-        // The sound is changed at the song's rate, before the conversion to the output's.
-        assert_eq!(titles, ["Track", "Decoder", "DSP", "Resampler", "Volume", "Output", "Output device", "Fidelity"]);
+        // The song is brought to the output's rate first; the sound is changed at that rate.
+        assert_eq!(titles, ["Track", "Decoder", "Resampler", "DSP", "Volume", "Output", "Output device", "Fidelity"]);
     }
 
     #[test]
@@ -400,7 +401,7 @@ mod tests {
     #[test]
     fn the_resampler_is_named_with_its_kind_only_when_the_rates_differ() {
         let s = flac();
-        assert_eq!(lines(&stages(&plain(&s)), "Resampler"), ["44.1 kHz → 48 kHz", "Linear interpolation (basic quality)"]);
+        assert_eq!(lines(&stages(&plain(&s)), "Resampler"), ["44.1 kHz → 48 kHz", "Band-limited (windowed sinc, 80 dB), no delay"]);
         assert_eq!(lines(&stages(&Facts { output_rate: 44_100, ..plain(&s) }), "Resampler"), ["None: the output runs at 44.1 kHz too"]);
         assert_eq!(lines(&stages(&Facts { output_rate: 0, ..plain(&s) }), "Resampler"), ["No output is open"]);
     }
@@ -410,14 +411,14 @@ mod tests {
         let s = flac();
         assert_eq!(
             lines(&stages(&plain(&s)), "DSP"),
-            ["44.1 kHz · 32-bit float", "Equalizer: off", "Spatial audio: off", "Volume normalization: off", "No limiter: a boost turns the whole song down instead"]
+            ["48 kHz · 32-bit float", "Equalizer: off", "Spatial audio: off", "Volume normalization: off", "No limiter: a boost turns the whole song down instead"]
         );
         let bands = [6.0, 4.0, 1.5, 0.0, 0.0, -2.5, 0.0];
         let all = Facts { eq: Some(("Bass boost", bands)), bass: 0.5, spatial: Some("Strong"), normalize: true, speed: 1.25, between: Some("Crossfade: 5 s".into()), ..plain(&s) };
         assert_eq!(
             lines(&stages(&all), "DSP"),
             [
-                "44.1 kHz · 32-bit float",
+                "48 kHz · 32-bit float",
                 "Equalizer: Bass boost · 7 bands, Q 1.0",
                 "60 Hz +6 · 150 Hz +4 · 400 Hz +1.5 · 1 kHz 0",
                 "2.4 kHz 0 · 6 kHz \u{2212}2.5 · 15 kHz 0 dB",
