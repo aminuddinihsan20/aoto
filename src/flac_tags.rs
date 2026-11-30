@@ -419,6 +419,20 @@ pub(crate) mod tests {
         assert!(write(&file, &tags("T", &[])).is_err());
     }
 
+    /// `YTM_PROBE_DIR=<folder> cargo test flac_tags::tests::make_a_pictured_file -- --ignored`
+    /// writes `<folder>/pictured.flac` from its `in.flac` and `cover.jpg`: a real file
+    /// with a picture in it, to try on a phone.
+    #[test]
+    #[ignore = "reads and writes files in a folder named in YTM_PROBE_DIR"]
+    fn make_a_pictured_file() {
+        let dir = std::path::PathBuf::from(std::env::var("YTM_PROBE_DIR").expect("YTM_PROBE_DIR"));
+        let file = std::fs::read(dir.join("in.flac")).unwrap();
+        let cover = std::fs::read(dir.join("cover.jpg")).unwrap();
+        let artists = vec!["Aoto".to_owned()];
+        let out = write(&file, &Tags { title: "Pictured", artists: &artists, album: Some("Test album"), track_nr: Some(1), cover: Some(&cover), lyrics: None }).unwrap();
+        std::fs::write(dir.join("pictured.flac"), out).unwrap();
+    }
+
     #[test]
     fn a_tagged_file_still_decodes_to_the_same_song() {
         use rodio::Source;
