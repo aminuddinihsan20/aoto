@@ -81,6 +81,16 @@ impl BytesLoader for HttpImages {
     }
 
     fn load(&self, _ctx: &egui::Context, uri: &str) -> BytesLoadResult {
+        // A picture saved on the phone (a local song's cover): small, and read at once.
+        if let Some(path) = uri.strip_prefix("file://") {
+            let mut cache = self.cache.lock().unwrap();
+            if let Some(Entry::Ready(bytes, mime)) = cache.get(uri) {
+                return Ok(BytesPoll::Ready { size: None, bytes: Bytes::Shared(bytes.clone()), mime: mime.clone() });
+            }
+            let bytes: Arc<[u8]> = std::fs::read(path).map_err(|e| LoadError::Loading(e.to_string()))?.into();
+            cache.insert(uri.to_owned(), Entry::Ready(bytes.clone(), None));
+            return Ok(BytesPoll::Ready { size: None, bytes: Bytes::Shared(bytes), mime: None });
+        }
         if !is_http(uri) {
             return Err(LoadError::NotSupported);
         }
@@ -200,7 +210,7 @@ impl TextureLoader for Textures {
     fn load(&self, ctx: &egui::Context, uri: &str, options: TextureOptions, size_hint: SizeHint) -> TextureLoadResult {
         // Also the bundled theme covers and icon previews: egui's own loader would keep
         // each one decoded, as well as its texture, until the app closes.
-        if !is_http(uri) && !uri.starts_with("bytes://theme-cover/") && !uri.starts_with("bytes://app-icon/") {
+        if !is_http(uri) && !uri.starts_with("file://") && !uri.starts_with("bytes://theme-cover/") && !uri.starts_with("bytes://app-icon/") {
             return Err(LoadError::NotSupported);
         }
         {

@@ -586,6 +586,9 @@ pub struct LocalFile {
     pub album: String,
     pub duration_ms: u64,
     pub size: u64,
+    /// Where the activity saved the picture the file carries (a path on the phone);
+    /// empty when the file has none.
+    pub cover: String,
 }
 
 impl LocalFile {
@@ -601,6 +604,8 @@ impl LocalFile {
                     album: f.next()?.to_owned(),
                     duration_ms: f.next()?.parse().ok()?,
                     size: f.next()?.parse().ok()?,
+                    // Newer than the rest: a listing without it has no pictures.
+                    cover: f.next().unwrap_or_default().to_owned(),
                 })
             })
             .collect()
@@ -918,11 +923,23 @@ mod tests {
     }
 
     #[test]
+    fn a_listing_carries_each_files_picture_and_one_without_them_still_reads() {
+        let f = FIELD;
+        let new = format!("content://t/a{f}Tabun{f}YOASOBI{f}THE BOOK{f}261000{f}123456{f}/data/covers/a.jpg\ncontent://t/b{f}Bare{f}{f}{f}1000{f}9{f}");
+        let files = LocalFile::parse_list(&new);
+        assert_eq!(files.len(), 2);
+        assert_eq!((files[0].cover.as_str(), files[1].cover.as_str()), ("/data/covers/a.jpg", ""));
+        // The listing as an older activity sent it: six fields.
+        let old = format!("content://t/a{f}Tabun{f}YOASOBI{f}THE BOOK{f}261000{f}123456");
+        assert_eq!(LocalFile::parse_list(&old)[0].cover, "");
+    }
+
+    #[test]
     fn local_files_are_listed_one_per_line() {
         let text = "content://t/a\u{1f}Tabun\u{1f}YOASOBI\u{1f}THE BOOK\u{1f}261000\u{1f}123456\ncontent://t/b\u{1f}\u{1f}\u{1f}\u{1f}0\u{1f}9\nbroken line\n";
         let files = LocalFile::parse_list(text);
         assert_eq!(files.len(), 2, "a line without all its fields is skipped");
-        assert_eq!(files[0], LocalFile { uri: "content://t/a".into(), title: "Tabun".into(), artist: "YOASOBI".into(), album: "THE BOOK".into(), duration_ms: 261_000, size: 123_456 });
+        assert_eq!(files[0], LocalFile { uri: "content://t/a".into(), title: "Tabun".into(), artist: "YOASOBI".into(), album: "THE BOOK".into(), duration_ms: 261_000, size: 123_456, cover: String::new() });
         assert_eq!(files[1].title, "");
     }
 

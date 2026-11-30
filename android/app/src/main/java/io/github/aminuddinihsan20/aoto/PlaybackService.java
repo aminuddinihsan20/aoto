@@ -389,11 +389,16 @@ public class PlaybackService extends Service {
         new Thread(() -> {
             Bitmap bitmap = null;
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-                c.setConnectTimeout(8000);
-                c.setReadTimeout(8000);
-                try (InputStream in = c.getInputStream()) {
-                    bitmap = BitmapFactory.decodeStream(in);
+                if (url.startsWith("file://")) {
+                    // A song from the phone: its picture was saved when its folder was read.
+                    bitmap = BitmapFactory.decodeFile(url.substring("file://".length()));
+                } else {
+                    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setConnectTimeout(8000);
+                    c.setReadTimeout(8000);
+                    try (InputStream in = c.getInputStream()) {
+                        bitmap = BitmapFactory.decodeStream(in);
+                    }
                 }
             } catch (Exception ignored) {
                 // No artwork: the notification just has none.

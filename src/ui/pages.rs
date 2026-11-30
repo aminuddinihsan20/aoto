@@ -2376,10 +2376,46 @@ fn count_text(n: usize, one: &str) -> String {
 }
 
 /// The folders as long cards, and a card to add another.
+/// Where the folders' tiles are, two to a row across `width`: each tile's square for
+/// its cover, with room under it for the folder's name and how many songs it has.
+fn folder_tiles(width: f32, count: usize) -> (f32, Vec<egui::Pos2>) {
+    const GAP: f32 = 16.0;
+    let side = ((width - GAP) / 2.0).floor();
+    let row = side + FOLDER_TEXT_H + GAP;
+    (side, (0..count).map(|i| pos2((i % 2) as f32 * (side + GAP), (i / 2) as f32 * row)).collect())
+}
+
+/// The room under a folder's cover: its name over its number of songs.
+const FOLDER_TEXT_H: f32 = 56.0;
+
 fn folder_list(app: &mut App, ui: &mut Ui) {
-    for (i, f) in crate::local::folders().iter().enumerate() {
+    use crate::material::Type;
+    let folders = crate::local::folders();
+    let m = crate::material::scheme();
+    let (side, at) = folder_tiles(ui.available_width(), folders.len());
+    let height = at.last().map_or(0.0, |p| p.y + side + FOLDER_TEXT_H);
+    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    for (i, (f, at)) in folders.iter().zip(at).enumerate() {
+        let cover = Rect::from_min_size(area.min + at.to_vec2(), Vec2::splat(side));
+        let tile = cover.with_max_y(cover.bottom() + FOLDER_TEXT_H);
+        if !ui.is_rect_visible(tile) {
+            continue;
+        }
+        let resp = named(ui.interact(tile, ui.scope_id().with(("folder-tile", i)), Sense::click()), &f.name);
+        let radius = m3::round(crate::material::shape::CARD);
+        if f.cover.is_empty() {
+            // No song in it carries a picture: the folder's own mark stands in.
+            m3::plate(ui, cover, radius, m.surface_container_high, m3::Stack::None);
+            widgets::icon_at(ui, cover.center(), icon::FOLDER_OPEN, side * 0.3, m.on_surface_variant);
+        } else {
+            paint_cover(ui, cover, &f.cover, radius, 1.0);
+        }
+        if resp.is_pointer_button_down_on() {
+            ui.painter().rect_filled(cover, radius, m.on_surface.gamma_multiply(0.1));
+        }
         let sub = if app.scanning(&f.uri) { "Looking for music\u{2026}".to_owned() } else { count_text(f.songs, "song") };
-        if ui.push_id(("folder-card", i), |ui| long_card(ui, icon::FOLDER_OPEN, &f.name, &sub)).inner.clicked() {
+        m3::two_lines(ui, cover.left() + 4.0, cover.bottom() + FOLDER_TEXT_H / 2.0, side - 8.0, &f.name, Type::TitleMedium, m.on_surface, &sub, Type::BodyMedium, m.on_surface_variant);
+        if resp.clicked() {
             app.actions.push(Action::Go(Page::LocalFolder(f.uri.clone())));
         }
     }
@@ -4402,6 +4438,20 @@ fn keycap(ui: &Ui, right: egui::Pos2, key: &str) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_stand_two_to_a_row_as_squares_that_fit_the_page() {
+        let (side, at) = folder_tiles(380.0, 5);
+        assert_eq!(side, 182.0);
+        assert_eq!(at.len(), 5);
+        // Two columns, the second ending at the page's edge.
+        assert_eq!((at[0].x, at[1].x, at[2].x), (0.0, 198.0, 0.0));
+        assert!(at[1].x + side <= 380.0);
+        // Rows clear each other: a cover, its two lines, then a gap.
+        assert_eq!(at[0].y, at[1].y);
+        assert!(at[2].y >= at[0].y + side + FOLDER_TEXT_H);
+        assert!(folder_tiles(380.0, 0).1.is_empty());
+    }
 
     #[test]
     fn the_selection_bar_takes_a_second_row_when_its_buttons_do_not_fit_one() {

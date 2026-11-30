@@ -33,6 +33,9 @@ pub struct File {
     pub artist: String,
     pub album: String,
     pub duration_ms: u64,
+    /// The picture the file carries, saved on the phone (a path); empty when it has none.
+    #[serde(default)]
+    pub cover: String,
 }
 
 /// A folder as the pages list it.
@@ -41,6 +44,8 @@ pub struct FolderInfo {
     pub uri: String,
     pub name: String,
     pub songs: usize,
+    /// The picture of the first of its songs that has one.
+    pub cover: Vec<crate::model::Thumb>,
 }
 
 #[derive(Default)]
@@ -74,6 +79,15 @@ pub fn is_local(id: &str) -> bool {
     id.starts_with("local:")
 }
 
+/// A saved picture as a song's cover (none for an empty path). The activity saves them
+/// square-ish and at most 600 pixels a side.
+fn cover_of(path: &str) -> Vec<crate::model::Thumb> {
+    if path.is_empty() {
+        return Vec::new();
+    }
+    vec![crate::model::Thumb { url: format!("file://{path}"), width: 600, height: 600 }]
+}
+
 fn track_of(f: &File) -> Track {
     Track {
         id: song_id(&f.uri),
@@ -81,7 +95,7 @@ fn track_of(f: &File) -> Track {
         artists: if f.artist.is_empty() { Vec::new() } else { vec![Link { name: f.artist.clone(), id: None }] },
         album: (!f.album.is_empty()).then(|| Link { name: f.album.clone(), id: None }),
         duration: (f.duration_ms > 0).then_some((f.duration_ms / 1000) as u32),
-        thumbs: Vec::new(),
+        thumbs: cover_of(&f.cover),
         track_nr: None,
         plays: None,
         music_video: false,
@@ -126,7 +140,7 @@ impl Library {
         let Some(folder) = self.folders.iter_mut().find(|f| f.uri == uri) else { return };
         folder.files = found
             .iter()
-            .map(|f| File { uri: f.uri.clone(), title: f.title.clone(), artist: f.artist.clone(), album: f.album.clone(), duration_ms: f.duration_ms })
+            .map(|f| File { uri: f.uri.clone(), title: f.title.clone(), artist: f.artist.clone(), album: f.album.clone(), duration_ms: f.duration_ms, cover: f.cover.clone() })
             .collect();
         // By artist, album, then title: a folder reads like a shelf.
         folder.files.sort_by_cached_key(sort_key);
@@ -182,7 +196,7 @@ pub fn init(data_dir: &Path) {
 
 pub fn folders() -> Vec<FolderInfo> {
     let lib = LIBRARY.read().unwrap_or_else(|e| e.into_inner());
-    lib.folders.iter().map(|f| FolderInfo { uri: f.uri.clone(), name: folder_name(&f.label), songs: f.files.len() }).collect()
+    lib.folders.iter().map(|f| FolderInfo { uri: f.uri.clone(), name: folder_name(&f.label), songs: f.files.len(), cover: f.files.iter().find(|x| !x.cover.is_empty()).map(|x| cover_of(&x.cover)).unwrap_or_default() }).collect()
 }
 
 /// The songs of one folder, in its order.
@@ -263,17 +277,42 @@ mod tests {
     use super::*;
 
     fn found(uri: &str, title: &str, artist: &str) -> LocalFile {
-        LocalFile { uri: uri.into(), title: title.into(), artist: artist.into(), album: String::new(), duration_ms: 200_000, size: 1 }
+        LocalFile { uri: uri.into(), title: title.into(), artist: artist.into(), album: String::new(), duration_ms: 200_000, size: 1, cover: String::new() }
     }
 
     fn lib_with_two_folders() -> Library {
         let mut lib = Library::default();
         lib.add("content://t/jp", "primary:Music/Japanese");
         lib.add("content://t/en", "primary:Music/English");
-        let song = |uri: &str, title: &str, artist: &str, album: &str| LocalFile { uri: uri.into(), title: title.into(), artist: artist.into(), album: album.into(), duration_ms: 1000, size: 1 };
+        let song = |uri: &str, title: &str, artist: &str, album: &str| LocalFile { uri: uri.into(), title: title.into(), artist: artist.into(), album: album.into(), duration_ms: 1000, size: 1, cover: String::new() };
         lib.set_files("content://t/jp", &[song("jp1", "Tabun", "YOASOBI", "THE BOOK"), song("jp2", "Yoru ni Kakeru", "YOASOBI", "THE BOOK"), song("jp3", "Single", "Aimer", "")]);
         lib.set_files("content://t/en", &[song("en1", "Hello", "Adele", "25"), song("en2", "Easy On Me", "Adele", "30"), song("en3", "Other", "X", "THE BOOK")]);
         lib
+    }
+
+    #[test]
+    fn a_file_that_carries_a_picture_shows_it_as_its_cover_and_as_its_folders() {
+        let mut lib = Library::default();
+        lib.folders.push(Folder { uri: "content://tree/music".into(), label: "primary:Music/Rock".into(), files: Vec::new() });
+        let mut bare = found("content://t/1", "Afterlife", "Avenged Sevenfold");
+        let mut pictured = found("content://t/2", "Dear God", "Avenged Sevenfold");
+        pictured.cover = "/data/files/covers/ab12_49000000.jpg".into();
+        bare.cover = String::new();
+        lib.set_files("content://tree/music", &[bare, pictured]);
+        let tracks: Vec<Track> = lib.folders[0].files.iter().map(track_of).collect();
+        assert!(tracks[0].thumbs.is_empty(), "a file with no picture has no cover");
+        assert_eq!(tracks[1].thumbs[0].url, "file:///data/files/covers/ab12_49000000.jpg");
+        // The folder wears the first picture any of its songs has.
+        let first = lib.folders[0].files.iter().find(|f| !f.cover.is_empty()).map(|f| cover_of(&f.cover)).unwrap_or_default();
+        assert_eq!(first[0].url, "file:///data/files/covers/ab12_49000000.jpg");
+    }
+
+    /// A library saved by a version that knew no pictures still loads.
+    #[test]
+    fn a_library_saved_before_covers_still_loads() {
+        let old = r#"{"uri":"content://t/1","title":"Tabun","artist":"YOASOBI","album":"THE BOOK","duration_ms":261500}"#;
+        let f: File = serde_json::from_str(old).expect("the old record reads");
+        assert_eq!((f.title.as_str(), f.cover.as_str()), ("Tabun", ""));
     }
 
     #[test]
@@ -356,11 +395,11 @@ mod tests {
 
     #[test]
     fn a_file_becomes_a_song_with_what_its_tags_say() {
-        let f = File { uri: "content://t/1".into(), title: "Tabun".into(), artist: "YOASOBI".into(), album: "THE BOOK".into(), duration_ms: 261_500 };
+        let f = File { uri: "content://t/1".into(), title: "Tabun".into(), artist: "YOASOBI".into(), album: "THE BOOK".into(), duration_ms: 261_500, cover: "/data/covers/a.jpg".into() };
         let t = track_of(&f);
         assert_eq!((t.title.as_str(), t.artist_line().as_str(), t.duration), ("Tabun", "YOASOBI", Some(261)));
         assert_eq!(t.album.map(|a| a.name), Some("THE BOOK".to_owned()));
-        let bare = track_of(&File { uri: "u".into(), title: "x".into(), artist: String::new(), album: String::new(), duration_ms: 0 });
+        let bare = track_of(&File { uri: "u".into(), title: "x".into(), artist: String::new(), album: String::new(), duration_ms: 0, cover: String::new() });
         assert!(bare.artists.is_empty() && bare.album.is_none() && bare.duration.is_none());
     }
 
