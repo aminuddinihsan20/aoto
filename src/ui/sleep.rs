@@ -271,28 +271,9 @@ pub(super) fn on_accent(accent: Color32) -> Color32 {
     if accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 480 { Color32::from_gray(15) } else { Color32::WHITE }
 }
 
-/// A crescent moon in the icon font's line (the font has none): Lucide's, on its
-/// 24-unit grid.
+/// A crescent moon: the app's own, drawn for it (the icon font has none).
 pub(super) fn moon(ui: &Ui, center: Pos2, size: f32, color: Color32) {
-    let k = size / 24.0;
-    let at = |x: f32, y: f32| center + vec2(x - 12.0, y - 12.0) * k;
-    // The inner edge, half a circle from the top tip into the disc and out at the right
-    // tip; then the outer edge, three quarters of the disc back round to the top.
-    let inner = (0..=16).map(|i| {
-        let a = (225.0 - 180.0 * i as f32 / 16.0).to_radians();
-        at(16.5 + 6.364 * a.cos(), 7.5 + 6.364 * a.sin())
-    });
-    let outer = (0..=24).map(|i| {
-        let a = (270.0 * i as f32 / 24.0).to_radians();
-        at(12.0 + 9.0 * a.cos(), 12.0 + 9.0 * a.sin())
-    });
-    let stroke = egui::Stroke::new(2.0 * k, color);
-    ui.painter().add(egui::Shape::line(inner.collect(), stroke));
-    ui.painter().add(egui::Shape::line(outer.collect(), stroke));
-    // Round tips, where the two edges meet at a point.
-    for tip in [at(12.0, 3.0), at(21.0, 12.0)] {
-        ui.painter().circle_filled(tip, k, color);
-    }
+    super::glyphs::draw(ui, center, size * 1.1, super::glyphs::MOON, color);
 }
 
 /// How tall the sheet's pills are.

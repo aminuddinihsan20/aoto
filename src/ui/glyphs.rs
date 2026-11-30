@@ -46,6 +46,17 @@ pub const DOCK_HOME: &[u8] = include_bytes!("../../assets/icon/glyphs/dock-home.
 pub const DOCK_SEARCH: &[u8] = include_bytes!("../../assets/icon/glyphs/dock-search.png");
 pub const DOCK_LIBRARY: &[u8] = include_bytes!("../../assets/icon/glyphs/dock-library.png");
 pub const DOCK_DOWNLOADS: &[u8] = include_bytes!("../../assets/icon/glyphs/dock-downloads.png");
+/// More of the app's own icons (the design file's "Aoto · ikon dok" page).
+pub const MORE: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-more.png");
+pub const STATS: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-stats.png");
+pub const LINK: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-link.png");
+pub const TRANSFER: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-transfer.png");
+pub const INFO: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-info.png");
+pub const MOON: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-moon.png");
+pub const HISTORY: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-history.png");
+pub const EQUALIZER: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-equalizer.png");
+pub const ACCOUNT: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-account.png");
+pub const FOLDER: &[u8] = include_bytes!("../../assets/icon/glyphs/aoto-folder.png");
 /// A music note: what stands where a cover would, on a song or a folder with none.
 pub const NOTE: &[u8] = include_bytes!("../../assets/icon/glyphs/note.png");
 pub const WAVE: &[u8] = include_bytes!("../../assets/icon/glyphs/wave.png");

@@ -1518,7 +1518,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 if m3::IconButton::new(icon::SEARCH, "Search in this list").style(style).show_at(ui, first.center(), ui.scope_id().with("search")).clicked() {
                     toggle_search = true;
                 }
-                let more = m3::IconButton::new(icon::ELLIPSIS_VERTICAL, "More").show_at(ui, second.center(), ui.scope_id().with("more"));
+                let more = m3::IconButton::new(super::glyphs::MORE, "More").show_at(ui, second.center(), ui.scope_id().with("more"));
                 egui::Popup::menu(&more).show(|ui| match menu.show(ui, true, acts) {
                     Some(true) => start_select = true,
                     Some(false) => stop_select = true,

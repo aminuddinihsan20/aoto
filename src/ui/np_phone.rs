@@ -348,7 +348,7 @@ fn art_view(app: &mut App, ui: &mut Ui, screen: Rect, insets: Insets, track: &Tr
     if !name.is_empty() {
         ui.painter().galley(pos2(g.source.center().x - name_g.size().x / 2.0, name_y), name_g, m.on_surface);
     }
-    let menu = m3::IconButton::new(icon::ELLIPSIS_VERTICAL, "Options").show_at(ui, g.menu.center(), id.with("options"));
+    let menu = m3::IconButton::new(glyphs::MORE, "Options").show_at(ui, g.menu.center(), id.with("options"));
     nowplaying::options_popup(app, &menu, heard, false);
 
     // The artwork.
@@ -630,7 +630,7 @@ fn panel_view(app: &mut App, ui: &mut Ui, screen: Rect, insets: Insets, tab: NpT
 
     let t = g.transport;
     // The song's options and, with the lyrics up, theirs.
-    let options = m3::IconButton::new(icon::ELLIPSIS_VERTICAL, "Options").show_at(ui, t.targets[0].center(), id.with("options"));
+    let options = m3::IconButton::new(glyphs::MORE, "Options").show_at(ui, t.targets[0].center(), id.with("options"));
     nowplaying::options_popup(app, &options, heard, tab == NpTab::Lyrics && !app.no_lyrics());
     middle(app, ui, &t, now);
     // The other panel: the queue from the lyrics, the lyrics from the queue.

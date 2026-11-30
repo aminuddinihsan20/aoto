@@ -731,7 +731,7 @@ pub fn list_row(ui: &mut Ui, r: &ListRow) -> ListRowOut {
     } else if r.chevron {
         widgets::icon_at(ui, pos2(g.trailing_right - 10.0, rect.center().y), icon::CHEVRON_RIGHT, 20.0, m.on_surface_variant);
     }
-    let more = r.more.zip(g.more).map(|(name, at)| IconButton::new(icon::ELLIPSIS_VERTICAL, name).show_at(ui, at.center(), row.id.with("more")));
+    let more = r.more.zip(g.more).map(|(name, at)| IconButton::new(super::glyphs::MORE, name).show_at(ui, at.center(), row.id.with("more")));
     ListRowOut { row, more }
 }
 

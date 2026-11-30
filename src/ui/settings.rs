@@ -63,16 +63,16 @@ impl Category {
 
     fn icon(self) -> m3::Icon {
         match self {
-            Category::Account => icon::USER.into(),
+            Category::Account => super::glyphs::ACCOUNT.into(),
             Category::Playback => super::glyphs::PLAY.into(),
-            Category::Sound => m3::Icon::Drawn(m3::drawn::tune),
-            Category::Downloads => icon::DOWNLOAD.into(),
+            Category::Sound => super::glyphs::EQUALIZER.into(),
+            Category::Downloads => super::glyphs::DOCK_DOWNLOADS.into(),
             Category::Lyrics => super::glyphs::LYRICS.into(),
-            Category::Appearance => icon::SPARKLES.into(),
-            Category::Stats => m3::Icon::Drawn(m3::drawn::bars),
-            Category::Connections => icon::LINK.into(),
-            Category::Transfer => m3::Icon::Drawn(m3::drawn::swap),
-            Category::About => m3::Icon::Drawn(m3::drawn::info),
+            Category::Appearance => super::glyphs::SPARKLES.into(),
+            Category::Stats => super::glyphs::STATS.into(),
+            Category::Connections => super::glyphs::LINK.into(),
+            Category::Transfer => super::glyphs::TRANSFER.into(),
+            Category::About => super::glyphs::INFO.into(),
         }
     }
 

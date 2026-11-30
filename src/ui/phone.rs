@@ -304,9 +304,9 @@ fn top_row(app: &mut App, ui: &mut Ui) {
 fn bar_action(page: &Page) -> Option<(m3::Icon, &'static str, bool)> {
     match page {
         // The new releases have no tab of their own.
-        Page::Home => Some((icon::SPARKLES.into(), "New releases", false)),
-        Page::Library(tab) => Some((icon::HISTORY.into(), "History", *tab == LibTab::History)),
-        Page::Downloads => Some((m3::Icon::Drawn(m3::drawn::tune), "Download settings", false)),
+        Page::Home => Some((glyphs::SPARKLES.into(), "New releases", false)),
+        Page::Library(tab) => Some((glyphs::HISTORY.into(), "History", *tab == LibTab::History)),
+        Page::Downloads => Some((glyphs::EQUALIZER.into(), "Download settings", false)),
         _ => None,
     }
 }

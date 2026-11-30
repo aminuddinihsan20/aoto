@@ -1175,7 +1175,7 @@ fn track_row_material(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action
         }
         (None, None) => {}
     }
-    let more = m3::IconButton::new(icon::ELLIPSIS_VERTICAL, "Song options").show_at(ui, more_at, base.id.with("more"));
+    let more = m3::IconButton::new(super::glyphs::MORE, "Song options").show_at(ui, more_at, base.id.with("more"));
     egui::Popup::menu(&more).show(|ui| song_menu(ui, t, o.liked, o.remove, o.queue_move, acts));
     // A long press anywhere on the row opens the same menu.
     egui::Popup::context_menu(&resp).show(|ui| song_menu(ui, t, o.liked, o.remove, o.queue_move, acts));
