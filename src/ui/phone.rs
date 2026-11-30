@@ -68,6 +68,16 @@ impl Tab {
             Tab::Downloads => glyphs::DOWNLOAD,
         }
     }
+
+    /// Its icon in the dock, which has no labels: a heavier shape, read at a glance.
+    fn dock_glyph(self) -> &'static [u8] {
+        match self {
+            Tab::Home => glyphs::DOCK_HOME,
+            Tab::Search => glyphs::DOCK_SEARCH,
+            Tab::Library => glyphs::DOCK_LIBRARY,
+            Tab::Downloads => glyphs::DOCK_DOWNLOADS,
+        }
+    }
 }
 
 /// The navigation bar's height above the gesture area, and the mini player's.
@@ -608,7 +618,7 @@ fn dock(app: &mut App, ui: &mut Ui, inner: Rect) {
         if resp.is_pointer_button_down_on() {
             ui.painter().rect_filled(pill, pill_radius, m.on_surface.gamma_multiply(0.1));
         }
-        glyphs::draw(ui, cell.center(), 26.0, tab.glyph(), theme::lerp_color(m.on_surface_variant, m.on_secondary_container, s));
+        glyphs::draw(ui, cell.center(), 28.0, tab.dock_glyph(), theme::lerp_color(m.on_surface_variant, m.on_secondary_container, s));
         if resp.clicked() {
             app.actions.push(Action::Go(tab.page()));
         }

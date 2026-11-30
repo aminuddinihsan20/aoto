@@ -40,6 +40,12 @@ pub const SETTINGS: &[u8] = include_bytes!("../../assets/icon/glyphs/settings.pn
 pub const PERSON_CIRCLE: &[u8] = include_bytes!("../../assets/icon/glyphs/person_circle.png");
 pub const MENU: &[u8] = include_bytes!("../../assets/icon/glyphs/menu.png");
 pub const SPARKLES: &[u8] = include_bytes!("../../assets/icon/glyphs/sparkles.png");
+/// The dock's own icons: heavy, round-cornered shapes drawn for it (the design file's
+/// "Aoto · ikon dok" page).
+pub const DOCK_HOME: &[u8] = include_bytes!("../../assets/icon/glyphs/dock-home.png");
+pub const DOCK_SEARCH: &[u8] = include_bytes!("../../assets/icon/glyphs/dock-search.png");
+pub const DOCK_LIBRARY: &[u8] = include_bytes!("../../assets/icon/glyphs/dock-library.png");
+pub const DOCK_DOWNLOADS: &[u8] = include_bytes!("../../assets/icon/glyphs/dock-downloads.png");
 pub const WAVE: &[u8] = include_bytes!("../../assets/icon/glyphs/wave.png");
 
 /// The size the desktop app draws an Apple silhouette at (`DesktopAppleGlyph`).
