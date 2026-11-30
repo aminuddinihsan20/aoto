@@ -3184,6 +3184,15 @@ pub(super) fn settings_row(app: &mut App, ui: &mut Ui, row: Row) {
                 app.launcher_icon = icon;
             }
         }
+        Row::Navigation => {
+            let mut pick = None;
+            setting_row(ui, "Navigation", Some("Dock: the song playing and the four destinations in one card. Bar: a navigation bar with labels, and the mini player above it."), |ui| {
+                pick = m3::segmented(ui, &["Dock", "Bar"], if app.dock { 0 } else { 1 });
+            });
+            if let Some(i) = pick {
+                app.dock = i == 0;
+            }
+        }
         // Sticker's dark is its own near-black: there is nothing for this switch to change.
         Row::PureBlack if app.look == crate::material::Look::Sticker => {}
         Row::PureBlack => {

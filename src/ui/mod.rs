@@ -565,6 +565,12 @@ pub struct App {
 
     // now playing
     np_open: bool,
+    /// Phone: the song and the destinations share one card at the foot of the screen
+    /// (Settings › Appearance › Navigation), not a bar with the mini player over it.
+    dock: bool,
+    /// Phone: how far the player is pulled down by its cover, in points (let go far
+    /// enough, it closes to the mini player).
+    np_pull: f32,
     np_tab: NpTab,
     queue_open: bool,
     fullscreen: bool,
@@ -947,6 +953,8 @@ impl App {
             wheel_pending: egui::Vec2::ZERO,
             wheel_mods: egui::Modifiers::NONE,
             np_open: false,
+            np_pull: 0.0,
+            dock: get("dock").is_none_or(|v| v == "1"),
             // The phone's player opens on the artwork: the lyrics are a panel opened from it.
             np_tab: if crate::platform::phone() || get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
             queue_open: false,
@@ -1853,6 +1861,7 @@ impl eframe::App for App {
             storage.set_string("last_version", crate::update::current_version());
         }
         storage.set_string("launcher_icon", self.launcher_icon.code.to_owned());
+        storage.set_string("dock", b(self.dock));
         if dev_var("YTM_APPEARANCE").is_none() {
             storage.set_string("appearance", self.appearance.key().to_owned());
             storage.set_string("pure_black", b(self.pure_black));

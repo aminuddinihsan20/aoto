@@ -101,7 +101,8 @@ pub fn frame(app: &mut App, ui: &mut Ui, now: f64, screen: Rect) {
         .frame(egui::Frame::new().fill(if material::style().outlined() { material::scheme().surface } else { material::scheme().surface_container }))
         .show_separator_line(false)
         .show(ui, |ui| {
-            if nav {
+            // The dock draws the destinations itself, in one card with the song (below).
+            if nav && !app.dock {
                 nav_bar(app, ui, insets);
             }
         });
@@ -117,6 +118,20 @@ pub fn frame(app: &mut App, ui: &mut Ui, now: f64, screen: Rect) {
             top_row(app, ui);
             super::pages::page(app, ui, now);
         });
+
+    if app.dock && nav {
+        // One card over the bottom of the screen: the song, how far it has played, and
+        // the destinations. Its song part stands where the mini player would.
+        let inner = Rect::from_min_max(pos2(screen.left() + insets.left, screen.top()), pos2(screen.right() - insets.right, screen.bottom() - insets.bottom));
+        let card = dock_geom(inner, app.current().is_some()).card;
+        egui::Area::new(ui.scope_id().with("phone-dock"))
+            .fixed_pos(card.min)
+            .order(egui::Order::Middle)
+            .show(&ctx, |ui| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(card.expand(6.0)), |ui| dock(app, ui, inner));
+            });
+        return;
+    }
 
     if app.current().is_some() && !typing {
         let nav_top = screen.bottom() - insets.bottom - if nav { NAV_H } else { 0.0 };
@@ -516,6 +531,93 @@ fn mini_state(playing: bool, buffering: bool) -> MiniState {
 
 /// The song playing, with play/pause and next; a tap anywhere else opens Now Playing.
 fn mini_player(app: &mut App, ui: &mut Ui, rect: Rect) {
+    mini_song(app, ui, rect, false);
+}
+
+/// The dock: where its card is, the song's row in it, the bar that shows how far the
+/// song has played, and the destinations' icons.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DockGeom {
+    card: Rect,
+    /// With a song loaded: its row and its progress bar.
+    song: Option<(Rect, Rect)>,
+    icons: [Rect; 4],
+}
+
+/// Lay the dock out at the foot of `inner` (the screen without the system's bars). The
+/// song's part takes exactly the room the mini player does above the navigation
+/// (`MINI_LIFT`), so pages keep the same clearance in either style.
+fn dock_geom(inner: Rect, song: bool) -> DockGeom {
+    let nav_top = inner.bottom() - NAV_H;
+    let top = if song { nav_top - MINI_LIFT + 4.0 } else { nav_top + 6.0 };
+    let card = Rect::from_min_max(pos2(inner.left() + MINI_GAP, top), pos2(inner.right() - MINI_GAP, inner.bottom() - 8.0));
+    let song = song.then(|| {
+        let row = Rect::from_min_size(pos2(card.left() + 4.0, card.top() + 4.0), vec2(card.width() - 8.0, 52.0));
+        let bar = Rect::from_min_size(pos2(card.left() + 20.0, row.bottom() + 6.0), vec2(card.width() - 40.0, 6.0));
+        (row, bar)
+    });
+    let icons_top = song.map_or(card.top(), |(_, bar)| bar.bottom() + 4.0);
+    let w = (card.width() - 16.0) / Tab::ALL.len() as f32;
+    let icons = std::array::from_fn(|i| Rect::from_min_max(pos2(card.left() + 8.0 + w * i as f32, icons_top), pos2(card.left() + 8.0 + w * (i + 1) as f32, card.bottom())));
+    DockGeom { card, song, icons }
+}
+
+/// The song, how far it has played and the destinations, as one card.
+fn dock(app: &mut App, ui: &mut Ui, inner: Rect) {
+    let m = material::scheme();
+    let look = material::style();
+    let g = dock_geom(inner, app.current().is_some());
+    let radius = m3::round(28.0);
+    // Something to press through to nothing: the card takes the touches on it.
+    ui.interact(g.card, ui.scope_id().with("dock-body"), Sense::click());
+    if look.outlined() {
+        m3::plate(ui, g.card, radius, m.surface_container, m3::Stack::Card);
+    } else {
+        widgets::soft_shadow(ui, g.card, radius, 18.0, 0.35);
+        ui.painter().rect_filled(g.card, radius, m.surface_container_high);
+    }
+    if let Some((row, bar)) = g.song {
+        mini_song(app, ui, row, true);
+        // How far the song has played: a track with a thumb on it.
+        if let Some(track) = app.shown().or(app.current()).cloned() {
+            let super::nowplaying::SeekState { total, pos, .. } = super::nowplaying::seek_state(app, &track);
+            let frac = if total > 0.0 { (pos / total).clamp(0.0, 1.0) } else { 0.0 };
+            ui.painter().rect_filled(bar, 3.0, m.on_surface.gamma_multiply(0.12));
+            let thumb_w = 22.0;
+            let x = egui::lerp(bar.left()..=bar.right() - thumb_w, frac);
+            let ink = if look.outlined() { look.accent } else { m.primary };
+            ui.painter().rect_filled(Rect::from_min_max(pos2(bar.left(), bar.top()), pos2(x + thumb_w / 2.0, bar.bottom())), 3.0, ink.gamma_multiply(0.45));
+            ui.painter().rect_filled(Rect::from_min_size(pos2(x, bar.top() - 1.0), vec2(thumb_w, bar.height() + 2.0)), 4.0, ink);
+            if app.playing() && total > 0.0 {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            }
+        }
+    }
+    for (i, (tab, cell)) in Tab::ALL.into_iter().zip(g.icons).enumerate() {
+        let resp = named(ui.interact(cell, ui.scope_id().with(("dock-tab", i)), Sense::click()), tab.label());
+        let on = app.phone_tab == tab;
+        let s = theme::anim_bool(ui.ctx(), ("dock-tab-on", i), on, 0.2);
+        let pill = Rect::from_center_size(cell.center(), vec2(egui::lerp(36.0..=60.0, s), 36.0));
+        let pill_radius = if look.outlined() { 10.0 } else { 18.0 };
+        if s > 0.0 {
+            ui.painter().rect_filled(pill, pill_radius, m.secondary_container.gamma_multiply(s));
+            if look.outlined() {
+                ui.painter().rect_stroke(pill, pill_radius, egui::Stroke::new(look.outline, look.line.gamma_multiply(s)), egui::StrokeKind::Inside);
+            }
+        }
+        if resp.is_pointer_button_down_on() {
+            ui.painter().rect_filled(pill, pill_radius, m.on_surface.gamma_multiply(0.1));
+        }
+        glyphs::draw(ui, cell.center(), 26.0, tab.glyph(), theme::lerp_color(m.on_surface_variant, m.on_secondary_container, s));
+        if resp.clicked() {
+            app.actions.push(Action::Go(tab.page()));
+        }
+    }
+}
+
+/// The song's row: its cover, title and artists, play/pause and next. `bare`: inside
+/// the dock, which is its card and shows the progress itself.
+fn mini_song(app: &mut App, ui: &mut Ui, rect: Rect, bare: bool) {
     let Some(current) = app.current().cloned() else { return };
     // An Automix handoff keeps the outgoing song here, as Now Playing does, until the
     // next one is the louder of the two.
@@ -523,11 +625,13 @@ fn mini_player(app: &mut App, ui: &mut Ui, rect: Rect) {
     let m = material::scheme();
     let playing = app.playing();
     let g = mini_geom(rect);
-    // A lined look stands the bar on its second card, with no soft shadow under it.
-    if !material::style().outlined() {
-        widgets::soft_shadow(ui, rect, shape::CARD_SMALL, 14.0, 0.3);
+    if !bare {
+        // A lined look stands the bar on its second card, with no soft shadow under it.
+        if !material::style().outlined() {
+            widgets::soft_shadow(ui, rect, shape::CARD_SMALL, 14.0, 0.3);
+        }
+        super::m3::plate(ui, rect, super::m3::round(shape::CARD_SMALL), m.secondary_container, super::m3::Stack::Card);
     }
-    super::m3::plate(ui, rect, super::m3::round(shape::CARD_SMALL), m.secondary_container, super::m3::Stack::Card);
 
     let open = named(ui.interact(rect, ui.scope_id().with("mini-open"), Sense::click()), "Open now playing");
     if open.clicked() {
@@ -538,12 +642,13 @@ fn mini_player(app: &mut App, ui: &mut Ui, rect: Rect) {
     }
 
     widgets::paint_cover(ui, g.cover, &track.thumbs, shape::TILE_SMALL, 1.0);
-    let ink = m.on_secondary_container;
+    // In the dock the song stands on the card's own colour.
+    let ink = if bare { m.on_surface } else { m.on_secondary_container };
     m3::two_lines(ui, g.text.left(), g.text.center().y, g.text.width(), &track.title, Type::TitleMedium, ink, &track.artist_line(), Type::BodyMedium, ink.gamma_multiply(0.8));
 
     // Progress: a thin line along the bottom edge, as far as the song has played.
     let super::nowplaying::SeekState { total, pos, .. } = super::nowplaying::seek_state(app, &track);
-    if total > 0.0 {
+    if total > 0.0 && !bare {
         let frac = (pos / total).clamp(0.0, 1.0);
         let done = Rect::from_min_max(g.line.min, pos2(g.line.left() + g.line.width() * frac, g.line.bottom()));
         // A lined look's primary is its text colour: on the pastel bar the bar's own ink shows.
@@ -567,7 +672,7 @@ fn mini_player(app: &mut App, ui: &mut Ui, rect: Rect) {
         app.toggle();
     }
     let mut next = m3::IconButton::new(glyphs::NEXT, "Next");
-    if material::style().outlined() {
+    if material::style().outlined() && !bare {
         next = next.ink(ink);
     }
     if next.show_at(ui, g.next.center(), ui.scope_id().with(("mini", "next"))).clicked() {
@@ -799,6 +904,28 @@ mod tests {
         assert_eq!(bar_title(true, &Page::SettingsCategory(Category::Account)), Some("Listen together"), "the section opened inside it");
         assert_eq!(bar_title(true, &Page::Home), None);
         assert_eq!(bar_title(false, &Page::Stats), None);
+    }
+
+    #[test]
+    fn the_dock_keeps_everything_on_its_card_and_the_pages_clearance() {
+        let inner = Rect::from_min_size(pos2(0.0, 0.0), vec2(412.0, 860.0));
+        for song in [false, true] {
+            let g = dock_geom(inner, song);
+            assert!(inner.contains_rect(g.card), "{:?}", g.card);
+            for icon in g.icons {
+                assert!(g.card.contains_rect(icon) && icon.height() >= 44.0, "an icon a finger can hit, on the card: {icon:?}");
+            }
+            assert_eq!(g.song.is_some(), song);
+            if let Some((row, bar)) = g.song {
+                assert!(g.card.contains_rect(row) && g.card.contains_rect(bar));
+                assert!(row.bottom() <= bar.top() && bar.bottom() <= g.icons[0].top(), "the row, then the bar, then the icons");
+                // Pages keep clear of the mini player by MINI_LIFT above the navigation:
+                // the dock's song part stays inside that.
+                assert!(g.card.top() >= inner.bottom() - NAV_H - MINI_LIFT);
+            } else {
+                assert!(g.card.top() >= inner.bottom() - NAV_H, "without a song it is no taller than the bar it replaces");
+            }
+        }
     }
 
     #[test]
