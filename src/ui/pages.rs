@@ -2404,9 +2404,9 @@ fn folder_list(app: &mut App, ui: &mut Ui) {
         let resp = named(ui.interact(tile, ui.scope_id().with(("folder-tile", i)), Sense::click()), &f.name);
         let radius = m3::round(crate::material::shape::CARD);
         if f.cover.is_empty() {
-            // No song in it carries a picture: the folder's own mark stands in.
+            // No song in it carries a picture: a music note stands in, as on a song without one.
             m3::plate(ui, cover, radius, m.surface_container_high, m3::Stack::None);
-            widgets::icon_at(ui, cover.center(), icon::FOLDER_OPEN, side * 0.3, m.on_surface_variant);
+            widgets::icon_at(ui, cover.center(), icon::MUSIC, side * 0.3, m.on_surface_variant);
         } else {
             paint_cover(ui, cover, &f.cover, radius, 1.0);
         }
