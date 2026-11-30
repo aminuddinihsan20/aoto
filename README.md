@@ -42,11 +42,12 @@
 
 **Your music**
 - **Downloads** for offline playback, including a whole album or playlist at once, on Wi-Fi only if you like. They can be saved as the addon's **FLAC** copy with tags, cover and lyrics, downloaded playlists keep up with new songs, and a download can be removed from the menu.
-- **Music on your phone**: add folders and play what is in them (FLAC, ALAC, WAV, AIFF, AAC, MP3, OGG Vorbis), each labelled as what it really is.
+- **Music on your phone**: add folders (shown as a grid of covers) and play what is in them, each with the picture its file carries (FLAC, ALAC, WAV, AIFF, AAC, MP3, OGG Vorbis), each labelled as what it really is.
 - **Listening stats**, kept on the device only.
 - **Last.fm** scrobbling, **Listen together** sessions, and **Spotify transfer** for bringing playlists over.
 
 **Android**
+- A dock (the song, its progress and the destinations in one card), a player you can pull down by its cover, and icons drawn for the app.
 - Material You throughout (with an optional pure black theme), a second theme (**Sticker**: outlined pastel cards, light and dark), a choice of five app icons, a media notification, home-screen widgets (4×2, 2×2 and 4×1) and Android Auto.
 - **Update notifications**: a newer release is announced, and installs over the old one without uninstalling.
 
