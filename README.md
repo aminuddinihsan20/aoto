@@ -30,6 +30,7 @@
 - **Lossless / Hi-Res / Dolby Atmos** from configured addon sources when a matching copy exists, with YouTube audio as the fallback. You choose when an addon's copy may play (always, Wi-Fi only, off), and `addons/flac-library` is a small addon server for your own FLAC files, with a guide for writing others.
 - **Stream quality** (Low, Normal, High) chosen separately for Wi-Fi and for mobile data.
 - **Gapless playback, crossfade and Automix** between songs.
+- **Band-limited sample-rate conversion** when a song's rate is not the output's.
 - **Playback speed** from 0.5× to 2×, with or without keeping the pitch.
 - **Equalizer**: seven bands, presets and a bass boost, plus volume normalization and spatial audio for headphones, in three strengths.
 - **Sleep timer**: after a time, at the end of the song or of the queue, with a fade-out.
@@ -42,14 +43,14 @@
 
 **Your music**
 - **Downloads** for offline playback, including a whole album or playlist at once, on Wi-Fi only if you like. They can be saved as the addon's **FLAC** copy with tags, cover and lyrics, downloaded playlists keep up with new songs, and a download can be removed from the menu.
-- **Music on your phone**: add folders (shown as a grid of covers) and play what is in them, each with the picture its file carries (FLAC, ALAC, WAV, AIFF, AAC, MP3, OGG Vorbis), each labelled as what it really is.
+- **Music on your phone**: add folders and browse them by folder, album, artist or song, as grids of covers; find and order songs; each plays with the picture and the lyrics its file carries (a `.lrc` beside it, or its tag) (FLAC, ALAC, WAV, AIFF, AAC, MP3, OGG Vorbis), each labelled as what it really is.
 - **Listening stats**, kept on the device only.
 - **Last.fm** scrobbling, **Listen together** sessions, and **Spotify transfer** for bringing playlists over.
 
 **Android**
 - A dock (the song, its progress and the destinations in one card), a player you can pull down by its cover, and icons drawn for the app.
 - Material You throughout (with an optional pure black theme), a second theme (**Sticker**: outlined pastel cards, light and dark), a choice of five app icons, a media notification, home-screen widgets (4×2, 2×2 and 4×1) and Android Auto.
-- **Update notifications**: a newer release is announced, and installs over the old one without uninstalling.
+- **Updates**: a newer release is announced, downloads inside the app and installs over the old one without uninstalling.
 
 ## Status
 
