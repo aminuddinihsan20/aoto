@@ -35,6 +35,20 @@ pub fn from_code(code: &str) -> &'static Icon {
 mod tests {
     use super::*;
 
+    /// The activity must never be rebuilt by Android: the app cannot outlive it and ends
+    /// itself, music and all (`MainActivity.onDestroy`). Every kind of change Android
+    /// would rebuild it for is therefore declared as handled, the system's own look
+    /// changing (`assetsPaths`) included: leaving that out closed the app when the
+    /// listener came back to it after the phone's colours or theme had changed.
+    #[test]
+    fn android_never_rebuilds_the_activity_for_a_change_of_configuration() {
+        let manifest = include_str!("../android/app/src/main/AndroidManifest.xml");
+        let line = manifest.lines().find(|l| l.contains("android:configChanges=")).expect("configChanges on the activity");
+        for change in ["orientation", "screenSize", "screenLayout", "smallestScreenSize", "keyboardHidden", "keyboard", "uiMode", "density", "locale", "layoutDirection", "fontScale", "fontWeightAdjustment", "navigation", "touchscreen", "colorMode", "mcc", "mnc", "grammaticalGender", "assetsPaths"] {
+            assert!(line.split(['"', '|']).any(|c| c == change), "{change} is not handled: Android would rebuild the activity for it");
+        }
+    }
+
     #[test]
     fn an_unknown_code_is_the_first_icon() {
         assert_eq!(from_code("sky").name, "Sky");
