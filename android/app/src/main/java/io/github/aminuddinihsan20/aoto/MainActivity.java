@@ -235,6 +235,13 @@ public class MainActivity extends GameActivity {
                 // Written down only: switching now would close the app (see LauncherIcon).
                 done.finish(LauncherIcon.wish(this, arg), "");
                 break;
+            case "output-rate": {
+                // The rate the phone's own mixer runs at: music opened at it is not converted again.
+                AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+                String rate = audio == null ? null : audio.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE);
+                done.finish(rate != null, rate == null ? "" : rate);
+                break;
+            }
             case "install-apk":
                 done.finish(installUpdate(arg), installAnswer);
                 break;

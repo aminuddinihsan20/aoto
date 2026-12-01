@@ -41,6 +41,21 @@ pub fn install_apk(path: &std::path::Path) -> Result<(), String> {
     call("install-apk", &path.to_string_lossy(), std::time::Duration::from_secs(10)).map(|_| ())
 }
 
+/// The sample rate the phone's own output runs at, as the phone says it: music opened at
+/// that rate is not converted a second time by the system. `None` off Android, or when
+/// the phone gives no sensible answer in time.
+pub fn native_output_rate() -> Option<u32> {
+    if !cfg!(target_os = "android") {
+        return None;
+    }
+    native_rate_from(call("output-rate", "", std::time::Duration::from_secs(3)).ok().as_deref())
+}
+
+/// The phone's answer as a rate: a number audio really runs at, nothing else.
+fn native_rate_from(answer: Option<&str>) -> Option<u32> {
+    answer?.trim().parse().ok().filter(|rate| (8_000..=384_000).contains(rate))
+}
+
 /// Is the page behind the system bars light? Their icons are then drawn dark. Called
 /// every frame: the activity is told only when it changes.
 pub fn set_light_bars(light: bool) {
@@ -625,6 +640,16 @@ impl LocalFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_phones_output_rate_is_taken_only_when_it_is_a_rate() {
+        assert_eq!(native_rate_from(Some("48000")), Some(48_000));
+        assert_eq!(native_rate_from(Some(" 44100\n")), Some(44_100));
+        assert_eq!(native_rate_from(Some("96000")), Some(96_000));
+        for nonsense in [Some(""), Some("null"), Some("0"), Some("-1"), Some("12"), Some("9999999"), None] {
+            assert_eq!(native_rate_from(nonsense), None, "{nonsense:?}");
+        }
+    }
 
     #[test]
     fn the_home_screen_icon_is_told_once_for_each_change_of_look() {

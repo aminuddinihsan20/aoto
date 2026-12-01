@@ -962,6 +962,10 @@ impl Output {
         let config = target(preferred.as_deref()).and_then(|d| d.default_output_config().ok());
         let channels = config.as_ref().and_then(|c| std::num::NonZero::new(c.channels())).unwrap_or(std::num::NonZero::new(2).unwrap());
         let rate = config.as_ref().and_then(|c| std::num::NonZero::new(c.sample_rate())).unwrap_or(std::num::NonZero::new(48_000).unwrap());
+        // A phone's own answer comes first: what the audio library takes for the default
+        // there is a guess (44.1 kHz), and the phone would convert that again to its own
+        // rate, a second time and its own way.
+        let rate = crate::platform::native_output_rate().and_then(std::num::NonZero::new).unwrap_or(rate);
         let (mixer, source) = rodio::mixer::mixer(channels, rate);
         status.mix_rate.store(rate.get(), Ordering::Relaxed);
         let lost = Arc::new(AtomicBool::new(false));
@@ -1009,7 +1013,16 @@ impl Output {
                 let _ = tx.send(AudioCmd::DeviceLost);
             }
         };
-        let sink = match DeviceSinkBuilder::from_device(device).and_then(|b| b.with_error_callback(on_error).open_sink_or_fallback()) {
+        // Opened at the mixer's rate, so nothing converts between the two; a device that
+        // won't run at it falls back to its own, as before.
+        let mix_rate = std::num::NonZero::new(status.mix_rate()).filter(|_| cfg!(target_os = "android"));
+        let sink = match DeviceSinkBuilder::from_device(device).and_then(|b| {
+            let b = b.with_error_callback(on_error);
+            match mix_rate {
+                Some(rate) => b.with_sample_rate(rate).open_sink_or_fallback(),
+                None => b.open_sink_or_fallback(),
+            }
+        }) {
             Ok(s) => s,
             Err(e) => {
                 log::warn!("audio: couldn't open the output device: {e}");
