@@ -40,6 +40,9 @@ pub(super) struct Facts<'a> {
     /// The samples handed over: their bits and whether they are floats.
     pub output_format: Option<(u32, bool)>,
     pub buffer_ms: Option<u32>,
+    /// The system behind the output brings the sound to the device's rate itself (a
+    /// phone): the rate stated is the one handed over, not always the device's.
+    pub system_converts: bool,
     pub latency_ms: u32,
     /// The device: what kind it is and its name ("Bluetooth · Buds").
     pub device: String,
@@ -193,6 +196,9 @@ pub(super) fn stages(f: &Facts) -> Vec<Stage> {
             Some(ms) => format!("Buffer {ms} ms · about {} ms behind", f.latency_ms),
             None => format!("About {} ms behind", f.latency_ms),
         });
+        if f.system_converts {
+            output.push("Opened at the song's own rate. If the device runs at another, Android converts it on the way there".to_owned());
+        }
     }
 
     let mut device = vec![f.device.clone()];
@@ -276,6 +282,7 @@ pub(super) fn sheet(app: &mut App, ctx: &egui::Context) {
             output_rate: status.output_rate(),
             output_format: status.output_format(),
             buffer_ms: status.output_buffer_ms(),
+            system_converts: cfg!(target_os = "android"),
             latency_ms: status.latency().as_millis() as u32,
             device,
             bluetooth: out.kind == crate::playon::Kind::Bluetooth,
@@ -352,6 +359,7 @@ mod tests {
             output_rate: 48_000,
             output_format: Some((32, true)),
             buffer_ms: Some(46),
+            system_converts: false,
             latency_ms: 56,
             device: "Wired".into(),
             bluetooth: false,
@@ -450,6 +458,14 @@ mod tests {
         let ints = stages(&Facts { output_format: Some((16, false)), buffer_ms: None, volume: None, ..plain(&s) });
         assert_eq!(lines(&ints, "Output"), ["AAudio", "48 kHz · 32-bit float → 16-bit", "About 56 ms behind"]);
         assert_eq!(lines(&ints, "Volume").len(), 1, "no steps to state on a desktop");
+    }
+
+    #[test]
+    fn a_phone_owns_up_to_android_converting_after_the_app() {
+        let s = flac();
+        let st = stages(&Facts { system_converts: true, ..plain(&s) });
+        assert_eq!(lines(&st, "Output").last().unwrap(), "Opened at the song's own rate. If the device runs at another, Android converts it on the way there");
+        assert_eq!(lines(&stages(&plain(&s)), "Output").len(), 3);
     }
 
     #[test]

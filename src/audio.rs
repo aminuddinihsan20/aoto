@@ -951,9 +951,33 @@ struct Output {
     /// Set by the device's error callback.
     lost: Arc<AtomicBool>,
     checked: Instant,
+    channels: rodio::ChannelCount,
+    /// The rate the output was first opened at (the phone's own): a song at a rate that
+    /// is not followed plays at this.
+    home: u32,
     /// No device is ever opened: a test pulls the mixer's samples itself.
     #[cfg(test)]
     headless: bool,
+}
+
+/// The rates a song is played at as it is, the output opened at its own; any other is
+/// converted to the rate the output started at.
+const FOLLOWED_RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
+
+/// The rate the output should move to for a song at `song` Hz, mixing at `mix` now:
+/// the song's own where that is followed, else `home`. `None`: it is there already.
+fn rate_to_follow(song: u32, mix: u32, home: u32) -> Option<u32> {
+    let want = if FOLLOWED_RATES.contains(&song) { song } else { home };
+    (want != 0 && want != mix).then_some(want)
+}
+
+/// The device's buffer at `rate`: about 50 ms, in a power of two of frames. (Asked for
+/// by name: the audio library works it out for 44.1 kHz and keeps it whatever the rate,
+/// a quarter of the time at 192 kHz.)
+fn buffer_frames(rate: u32) -> u32 {
+    let want = (rate / 20).max(2);
+    let next = want.next_power_of_two();
+    if want - next / 2 <= next - want { next / 2 } else { next }
 }
 
 impl Output {
@@ -977,6 +1001,8 @@ impl Output {
             preferred,
             lost,
             checked: Instant::now(),
+            channels,
+            home: rate.get(),
             #[cfg(test)]
             headless: false,
         };
@@ -988,7 +1014,47 @@ impl Output {
     #[cfg(test)]
     fn headless() -> (Self, MixerSource) {
         let (mixer, source) = rodio::mixer::mixer(std::num::NonZero::new(2).unwrap(), std::num::NonZero::new(48_000).unwrap());
-        (Self { mixer, slot: Arc::default(), sink: None, device: None, preferred: None, lost: Arc::default(), checked: Instant::now(), headless: true }, source)
+        (Self { mixer, slot: Arc::default(), sink: None, device: None, preferred: None, lost: Arc::default(), checked: Instant::now(), channels: std::num::NonZero::new(2).unwrap(), home: 48_000, headless: true }, source)
+    }
+
+    /// Does the output move to each song's own rate? On a phone: Android takes any rate
+    /// and brings it to the device's itself, in its own thread. Elsewhere the device's
+    /// rate is the system's to keep, and the song is brought to it here.
+    fn follows(&self) -> bool {
+        #[cfg(test)]
+        if self.headless {
+            return false;
+        }
+        cfg!(target_os = "android")
+    }
+
+    /// A mixer at `rate` in place of the one there was, the device closed. Players into
+    /// the old mixer are heard no more: only for when nothing is sounding.
+    fn remix(&mut self, rate: std::num::NonZero<u32>, status: &AudioStatus) {
+        self.sink = None;
+        let (mixer, source) = rodio::mixer::mixer(self.channels, rate);
+        self.mixer = mixer;
+        // A slot of its own: the old device's stream hands the old mixer back to the old one.
+        self.slot = Arc::new(std::sync::Mutex::new(Some(source)));
+        status.mix_rate.store(rate.get(), Ordering::Relaxed);
+    }
+
+    /// Mix, and run the device, at `rate`. A device that won't is mixed for at the rate
+    /// it does run at (so the conversion is the app's own), or as before if it won't open.
+    /// Every player made before this is silent after it.
+    fn retune(&mut self, rate: u32, tx: Sender<AudioCmd>, status: &AudioStatus) {
+        let before = status.mix_rate();
+        let Some(want) = std::num::NonZero::new(rate) else { return };
+        self.remix(want, status);
+        if self.open(tx.clone(), status) && status.output_rate() == rate {
+            return;
+        }
+        let settled = if self.sink.is_some() { status.output_rate() } else { before };
+        log::warn!("audio: the output won't run at {rate} Hz, mixing at {settled} Hz");
+        if let Some(settled) = std::num::NonZero::new(settled) {
+            self.remix(settled, status);
+            self.open(tx, status);
+        }
     }
 
     /// Opens the picked device, or the default one. False if there's none to open.
@@ -1019,7 +1085,7 @@ impl Output {
         let sink = match DeviceSinkBuilder::from_device(device).and_then(|b| {
             let b = b.with_error_callback(on_error);
             match mix_rate {
-                Some(rate) => b.with_sample_rate(rate).open_sink_or_fallback(),
+                Some(rate) => b.with_sample_rate(rate).with_buffer_size(rodio::cpal::BufferSize::Fixed(buffer_frames(rate.get()))).open_sink_or_fallback(),
                 None => b.open_sink_or_fallback(),
             }
         }) {
@@ -1284,6 +1350,25 @@ fn play(rx: Receiver<AudioCmd>, tx: Sender<AudioCmd>, status: Arc<AudioStatus>, 
                             true
                         }
                     });
+                    // With nothing else sounding, the output moves to this song's own rate:
+                    // the song is handed over as it is, not converted first.
+                    // (Songs that blend share a rate: with a crossfade or Automix on, it moves
+                    // only when the last song is over. Without, what is left of the last
+                    // song is the click-free tail of a skip, a few ms that are let finish.)
+                    let blends = status.crossfade_ms.load(Ordering::Relaxed) > 0 || status.automix.load(Ordering::Relaxed);
+                    if output.follows()
+                        && (fading.is_empty() || !blends)
+                        && let Some(rate) = rate_to_follow(rodio::Source::sample_rate(&decoder).get(), status.mix_rate(), output.home)
+                    {
+                        let waited = Instant::now();
+                        while fading.iter().any(|f| !f.player.empty()) && waited.elapsed() < Duration::from_millis(2 * QUICK_FADE_MS as u64) {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        fading.clear();
+                        output.retune(rate, tx.clone(), &status);
+                        player = Player::connect_new(&output.mixer);
+                        player.set_volume(slider_gain(&status, f32::from_bits(status.volume.load(Ordering::Relaxed))));
+                    }
                     let skip_len = status.crossfade_ms.load(Ordering::Relaxed);
                     let natural_len = mix_ms(&status, length);
                     for f in fading.iter_mut().filter(|f| f.waiting.is_some()) {
@@ -1566,6 +1651,12 @@ fn play(rx: Receiver<AudioCmd>, tx: Sender<AudioCmd>, status: Arc<AudioStatus>, 
                 // and only where nothing blends the two songs: a crossfade or Automix
                 // hands over its own way.
                 if after != current || after != status.wanted_gen.load(Ordering::Relaxed) || mix_ms(&status, length) > 0 {
+                    continue;
+                }
+                // A song at another rate starts on its own, once the output has moved to
+                // its rate; following without a gap would mean converting it.
+                if output.follows() && rate_to_follow(rodio::Source::sample_rate(&decoder).get(), status.mix_rate(), output.home).is_some() {
+                    log::debug!("audio: the next song is at another rate, so it doesn't stand by");
                     continue;
                 }
                 log::debug!("audio: the next song stands by behind generation {after}");
@@ -2142,6 +2233,45 @@ mod tests {
     /// A sample of a `pcm_song` as it plays.
     fn heard(level: i16) -> f32 {
         level as f32 / 32768.0
+    }
+
+    #[test]
+    fn the_output_moves_to_a_songs_own_rate_and_only_to_a_rate_it_follows() {
+        // A CD-rate file on a phone that runs at 48 kHz: handed over as it is.
+        assert_eq!(rate_to_follow(44_100, 48_000, 48_000), Some(44_100));
+        assert_eq!(rate_to_follow(192_000, 44_100, 48_000), Some(192_000));
+        // There already: nothing to do.
+        assert_eq!(rate_to_follow(44_100, 44_100, 48_000), None);
+        assert_eq!(rate_to_follow(48_000, 48_000, 48_000), None);
+        // A rate that isn't followed (speech, an odd file) is converted, at the phone's own rate.
+        assert_eq!(rate_to_follow(22_050, 44_100, 48_000), Some(48_000));
+        assert_eq!(rate_to_follow(32_000, 48_000, 48_000), None);
+        assert_eq!(rate_to_follow(0, 48_000, 48_000), None);
+    }
+
+    #[test]
+    fn the_devices_buffer_is_as_long_in_time_at_every_rate() {
+        assert_eq!(buffer_frames(44_100), 2048);
+        assert_eq!(buffer_frames(48_000), 2048);
+        assert_eq!(buffer_frames(96_000), 4096);
+        assert_eq!(buffer_frames(192_000), 8192);
+        for rate in FOLLOWED_RATES {
+            let ms = buffer_frames(rate) * 1000 / rate;
+            assert!((40..=50).contains(&ms), "{rate} Hz: {ms} ms");
+        }
+    }
+
+    #[test]
+    fn a_new_mixer_runs_at_the_rate_asked_and_is_the_one_the_device_will_take() {
+        let (mut output, _tap) = Output::headless();
+        let status = AudioStatus::default();
+        output.remix(std::num::NonZero::new(44_100).unwrap(), &status);
+        assert_eq!(status.mix_rate(), 44_100);
+        let source = output.slot.lock().unwrap().take().expect("the new mixer waits for a device");
+        assert_eq!(rodio::Source::sample_rate(&source).get(), 44_100);
+        assert_eq!(rodio::Source::channels(&source).get(), 2);
+        // A test's output never moves by itself: the test pulls one mixer throughout.
+        assert!(!output.follows());
     }
 
     /// A song is brought to the mixer's rate before it plays, and one already at that
