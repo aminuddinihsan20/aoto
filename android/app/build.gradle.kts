@@ -11,8 +11,8 @@ android {
         // AAudio, which cpal plays through, needs API 26.
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.0.8"
+        versionCode = 10
+        versionName = "1.0.9"
         // The Rust library is built for arm64 only (phones, and the emulator on Apple silicon).
         ndk {
             abiFilters += "arm64-v8a"
