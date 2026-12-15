@@ -56,6 +56,56 @@ fn native_rate_from(answer: Option<&str>) -> Option<u32> {
     answer?.trim().parse().ok().filter(|rate| (8_000..=384_000).contains(rate))
 }
 
+/// A panic as one line of the file the closing report reads: when (seconds), the thread,
+/// what was said, tabs between them and no line break inside.
+fn panic_line(seconds: u64, thread: &str, message: &str) -> String {
+    let flat = |s: &str| s.replace(['\n', '\r', '\t'], " ");
+    format!("{seconds}\t{}\t{}\n", flat(thread), flat(message))
+}
+
+/// Keep a panic where the closing report finds it (`panics.txt` in the app's storage):
+/// Android drops what a panic prints. The file starts over once it is large.
+pub fn note_panic(thread: &str, message: &str) {
+    use std::io::Write;
+    let Some(dir) = std::env::var_os("YTM_DATA_DIR") else { return };
+    let path = std::path::Path::new(&dir).join("panics.txt");
+    let large = std::fs::metadata(&path).is_ok_and(|m| m.len() > 64 * 1024);
+    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(!large).write(true).truncate(large).open(&path) {
+        let _ = file.write_all(panic_line(seconds, thread, message).as_bytes());
+    }
+}
+
+/// Why the app closed before, as the phone has it (Android's record of each ending, the
+/// app's own notes, panics): read once, when first asked. `None` off Android.
+pub fn exit_report() -> Option<String> {
+    // Nothing ends while the app runs to tell of it, so one reading lasts; one that
+    // failed (the activity not answering yet) is tried again at the next asking.
+    static REPORT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    let mut report = REPORT.lock().unwrap_or_else(|e| e.into_inner());
+    if report.is_none() {
+        *report = if cfg!(target_os = "android") {
+            call("exit-report", "", std::time::Duration::from_secs(1)).ok()
+        } else {
+            std::env::var("YTM_FAKE_EXIT_REPORT").ok().map(|r| r.replace("\\n", "\n"))
+        };
+    }
+    report.clone()
+}
+
+/// The newest ending in `report` as Android recorded it, for a line in Settings.
+pub fn latest_exit(report: &str) -> Option<&str> {
+    let mut lines = report.lines().skip_while(|l| *l != "As Android recorded it:").skip(1);
+    let newest = lines.next().filter(|l| l.starts_with("  ")).map(str::trim).filter(|l| *l != "nothing")?;
+    // When and why; how much the process mattered to Android then is for the full report.
+    Some(newest.split(", importance ").next().unwrap_or(newest))
+}
+
+/// Hand the closing report to Android's share sheet: where it goes is the listener's choice.
+pub fn share_exit_report() {
+    post("share-exit-report", "");
+}
+
 /// Is the page behind the system bars light? Their icons are then drawn dark. Called
 /// every frame: the activity is told only when it changes.
 pub fn set_light_bars(light: bool) {
@@ -640,6 +690,22 @@ impl LocalFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panic_is_kept_as_one_line_whatever_it_says() {
+        assert_eq!(panic_line(1_765_792_000, "main", "index out of bounds"), "1765792000\tmain\tindex out of bounds\n");
+        assert_eq!(panic_line(5, "a\tb", "two\nlines\r\nhere"), "5\ta b\ttwo lines  here\n");
+    }
+
+    #[test]
+    fn the_newest_ending_is_read_from_the_report() {
+        let report = "Aoto 1.0.10 · Android 17 (37) · maker Phone\nAs Android recorded it:\n  12-15 10:31:02 Android needed the memory, importance 400\n  12-14 09:00:00 closed by the user\nAs the app noted it:\n  nothing\nPanics:\n  nothing\n";
+        assert_eq!(latest_exit(report), Some("12-15 10:31:02 Android needed the memory"));
+        assert_eq!(latest_exit("As Android recorded it:\n  12-14 09:00:00 closed by the user\n"), Some("12-14 09:00:00 closed by the user"));
+        let none = "Aoto 1.0.10\nAs Android recorded it:\n  nothing\nAs the app noted it:\n  12-15 10:00:00 swiped out of the recent apps\nPanics:\n  nothing\n";
+        assert_eq!(latest_exit(none), None);
+        assert_eq!(latest_exit(""), None);
+    }
 
     #[test]
     fn the_phones_output_rate_is_taken_only_when_it_is_a_rate() {

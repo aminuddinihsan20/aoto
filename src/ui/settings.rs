@@ -146,11 +146,12 @@ pub enum Row {
     SpotifyAccount,
     Version,
     Updates,
+    Closings,
     Thanks,
 }
 
 impl Row {
-    pub const ALL: [Row; 53] = [
+    pub const ALL: [Row; 54] = [
         Row::Account,
         Row::Channel,
         Row::ListenTogether,
@@ -203,6 +204,7 @@ impl Row {
         Row::SpotifyAccount,
         Row::Version,
         Row::Updates,
+        Row::Closings,
         Row::Thanks,
     ];
 
@@ -210,7 +212,8 @@ impl Row {
     /// and leaves the loudness to the system's volume (`platform::app_volume`), so the
     /// switch would change nothing there.
     pub fn shown(self, phone: bool) -> bool {
-        !(phone && self == Row::LogVolume)
+        // Why the app closed is the phone's to tell (Android keeps the record): a phone only.
+        !(phone && self == Row::LogVolume) && (phone || self != Row::Closings)
     }
 
     /// Where the row lives: its category, and the group of that category's page it is
@@ -235,7 +238,7 @@ impl Row {
             Row::ListeningStats => (C::Stats, ""),
             Row::LastFm => (C::Connections, ""),
             Row::TransferFromSpotify | Row::SpotifyAccount => (C::Transfer, ""),
-            Row::Version | Row::Updates | Row::Thanks => (C::About, ""),
+            Row::Version | Row::Updates | Row::Closings | Row::Thanks => (C::About, ""),
         }
     }
 }
@@ -426,16 +429,18 @@ mod tests {
         assert_eq!(rows(C::Stats), [Row::ListeningStats]);
         assert_eq!(rows(C::Connections), [Row::LastFm]);
         assert_eq!(rows(C::Transfer), [Row::TransferFromSpotify, Row::SpotifyAccount]);
-        assert_eq!(rows(C::About), [Row::Version, Row::Updates, Row::Thanks]);
+        assert_eq!(rows(C::About), [Row::Version, Row::Updates, Row::Closings, Row::Thanks]);
     }
 
     #[test]
     fn the_logarithmic_volume_is_a_desktop_setting() {
         assert!(Row::LogVolume.shown(false), "the desktop keeps it");
         assert!(!Row::LogVolume.shown(true), "a phone plays at full, so it would change nothing");
-        for row in Row::ALL.into_iter().filter(|r| *r != Row::LogVolume) {
+        for row in Row::ALL.into_iter().filter(|r| *r != Row::LogVolume && *r != Row::Closings) {
             assert!(row.shown(true) && row.shown(false), "{row:?} stays on both");
         }
+        // Why the app closed is the phone's to tell: Android keeps that record.
+        assert!(Row::Closings.shown(true) && !Row::Closings.shown(false));
         assert!(Row::LogVolume.place().0 == Category::Sound && !Category::Sound.rows().any(|r| r == Row::LogVolume), "and it is on no phone page");
     }
 

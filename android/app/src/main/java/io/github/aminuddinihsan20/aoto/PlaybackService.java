@@ -474,6 +474,7 @@ public class PlaybackService extends Service {
     /** The app was swiped out of the recent apps: the music stops with it. */
     @Override
     public void onTaskRemoved(Intent rootIntent) {
+        ExitLog.note(this, "swiped out of the recent apps");
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
         MainActivity.endProcess(this);

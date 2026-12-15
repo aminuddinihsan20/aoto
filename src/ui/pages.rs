@@ -3421,6 +3421,21 @@ pub(super) fn settings_row(app: &mut App, ui: &mut Ui, row: Row) {
         Row::Version => {
             setting_row(ui, "Aoto", Some(&format!("Version {}", crate::update::current_version())), |_| {});
         }
+        // Why the app closed the last times, for telling what went wrong: the newest in a
+        // line, the whole report through the phone's share sheet.
+        Row::Closings => {
+            let report = crate::platform::exit_report();
+            let desc = match report.as_deref().map(crate::platform::latest_exit) {
+                Some(Some(latest)) => format!("Last time: {latest}. Share the report when Aoto closes by itself, so the cause can be found."),
+                Some(None) => "Nothing recorded yet. If Aoto closes by itself, come back here and share the report.".to_owned(),
+                None => "The phone didn't answer. Open this page again in a moment.".to_owned(),
+            };
+            setting_row(ui, "Why Aoto closed", Some(&desc), |ui| {
+                if report.is_some() && pill(ui, "Share report", None, false).clicked() {
+                    crate::platform::share_exit_report();
+                }
+            });
+        }
         // Where the app can update itself: the check it runs by itself, on demand.
         Row::Updates => {
             if !super::updatable() {

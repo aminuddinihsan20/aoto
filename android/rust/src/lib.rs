@@ -21,6 +21,7 @@ fn android_main(app: AndroidApp) {
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         log::error!("panic on thread {:?}: {info}", std::thread::current().name());
+        aoto::platform::note_panic(std::thread::current().name().unwrap_or("unnamed"), &info.to_string());
         report(info);
     }));
 

@@ -76,6 +76,8 @@ public class MainActivity extends GameActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         appRunning = true;
+        // An exception nothing catches is noted before it ends the app (see ExitLog).
+        ExitLog.watch(this);
         // Whatever an earlier run left on the home screen: nothing plays yet.
         NowPlayingWidget.refresh(this);
         // The twice-a-day look for a newer release (a notification when there is one).
@@ -245,6 +247,19 @@ public class MainActivity extends GameActivity {
             case "install-apk":
                 done.finish(installUpdate(arg), installAnswer);
                 break;
+            case "exit-report":
+                done.finish(true, ExitLog.report(this));
+                break;
+            case "share-exit-report":
+                // The listener's own choice of where it goes, through Android's share sheet.
+                try {
+                    Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Aoto: why it closed").putExtra(Intent.EXTRA_TEXT, ExitLog.report(this));
+                    startActivity(Intent.createChooser(send, "Share the report"));
+                    done.finish(true, "");
+                } catch (RuntimeException e) {
+                    done.finish(false, "nothing to share it with");
+                }
+                break;
             case "open-url":
                 // Web pages only: nothing the app hands over may start another kind of app.
                 if (!arg.startsWith("https://") && !arg.startsWith("http://")) {
@@ -378,6 +393,9 @@ public class MainActivity extends GameActivity {
      */
     @Override
     protected void onDestroy() {
+        // Why, for the report in Settings: closed for good, or Android rebuilding the screen
+        // for a change the app did not say it handles itself (which ends it all the same).
+        ExitLog.note(this, "the screen was closed: " + (isFinishing() ? "for good" : "to be rebuilt") + ", changes: " + ExitLogic.config(getChangingConfigurations()));
         endProcess(this);
     }
 
