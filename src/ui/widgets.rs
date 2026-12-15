@@ -765,20 +765,37 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, 
     {
         acts.push(Action::RemoveFromPlaylist(vec![i]));
     }
-    match crate::downloads::is_saved(&t.id).then_some(()) {
+    match saving_offer(&t.id, crate::downloads::is_saved(&t.id)) {
         // The file is in the app's own storage, where "show in folder" leads nowhere on a
         // phone: what a listener can do with a saved song is take it off the phone.
-        Some(()) => {
+        Some(Saving::Remove) => {
             if menu_action(ui, Some(icon::TRASH_2), "Remove download") {
                 acts.push(Action::RemoveDownload(t.clone()));
             }
         }
-        None => {
+        Some(Saving::Download) => {
             if menu_action(ui, Some(icon::DOWNLOAD), "Download") {
                 acts.push(Action::Download(t.clone()));
             }
         }
+        None => {}
     }
+}
+
+/// What a song's menu offers about keeping it on the phone.
+#[derive(Debug, PartialEq)]
+enum Saving {
+    Download,
+    Remove,
+}
+
+/// A song from the phone's own music is a file there already: nothing to download, and
+/// nothing of the app's to take back off. Any other song is downloaded, or its download removed.
+fn saving_offer(id: &str, saved: bool) -> Option<Saving> {
+    if crate::local::is_local(id) {
+        return None;
+    }
+    Some(if saved { Saving::Remove } else { Saving::Download })
 }
 
 /// Soft drop shadow under a rounded rect (e.g. artwork).
@@ -1640,6 +1657,19 @@ mod link_tests {
         let hit = link_hit(name, LinkLook::PLAIN);
         assert!(hit.height() <= 20.0, "{} points tall", hit.height());
         assert!(!LinkLook::PLAIN.underlined);
+    }
+}
+
+#[cfg(test)]
+mod saving_tests {
+    use super::{Saving, saving_offer};
+
+    #[test]
+    fn a_song_from_the_phones_own_music_is_never_offered_for_download() {
+        assert_eq!(saving_offer("local:7eb8a9f4d18c764a", false), None);
+        assert_eq!(saving_offer("local:7eb8a9f4d18c764a", true), None);
+        assert_eq!(saving_offer("dQw4w9WgXcQ", false), Some(Saving::Download));
+        assert_eq!(saving_offer("dQw4w9WgXcQ", true), Some(Saving::Remove));
     }
 }
 
