@@ -98,6 +98,7 @@ pub fn frame(app: &mut App, ui: &mut Ui, now: f64, screen: Rect) {
     let ctx = ui.ctx().clone();
     let insets = crate::platform::insets(&ctx);
     app.phone_tab = Tab::of(&app.page, app.phone_tab);
+    app.mini_cover = None;
 
     // While typing the keyboard takes the bottom (its height is in `insets.bottom`): the
     // navigation and the mini player give way to it.
@@ -651,7 +652,11 @@ fn mini_song(app: &mut App, ui: &mut Ui, rect: Rect, bare: bool) {
         ui.painter().rect_filled(rect, shape::CARD_SMALL, m.on_secondary_container.gamma_multiply(0.08));
     }
 
-    widgets::paint_cover(ui, g.cover, &track.thumbs, shape::TILE_SMALL, 1.0);
+    // The player's cover is on its way to or from here: there is one cover, not two.
+    app.mini_cover = Some(g.cover);
+    if app.np_motion.open() <= 0.001 {
+        widgets::paint_cover(ui, g.cover, &track.thumbs, shape::TILE_SMALL, 1.0);
+    }
     // In the dock the song stands on the card's own colour.
     let ink = if bare { m.on_surface } else { m.on_secondary_container };
     m3::two_lines(ui, g.text.left(), g.text.center().y, g.text.width(), &track.title, Type::TitleMedium, ink, &track.artist_line(), Type::BodyMedium, ink.gamma_multiply(0.8));

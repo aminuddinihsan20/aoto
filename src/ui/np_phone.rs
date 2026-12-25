@@ -7,7 +7,7 @@
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 use super::widgets::{self, named};
-use super::{Action, App, NpTab, Repeat, Target, glyphs, m3, nowplaying, playon, sleep};
+use super::{Action, App, NpTab, Repeat, Target, glyphs, m3, np_motion, nowplaying, playon, sleep};
 use crate::material::{self, Type, Weight, shape};
 use crate::model::Track;
 use crate::platform::Insets;
@@ -294,9 +294,105 @@ pub(super) fn background(app: &App, ctx: &egui::Context, painter: &egui::Painter
     painter.rect_filled(Rect::from_min_max(pos2(rect.left(), split), rect.max), 0.0, bottom);
 }
 
-/// Draw the player over `rect` (the whole screen, sliding up): the artwork view, or
-/// the panel that was asked for.
-pub(super) fn show(app: &mut App, ui: &mut Ui, rect: Rect, now: f64) {
+/// How far the controls sink as they fade, in points.
+const SINK: f32 = 56.0;
+
+/// The player over the page. Between open and closed the backdrop dissolves, the
+/// controls fade and the cover travels to its place in the mini player.
+pub(super) fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
+    let open = app.np_motion.open();
+    if open <= 0.001 {
+        return;
+    }
+    let rect = ctx.content_rect();
+    let id = egui::Id::unique("now-playing");
+    if open < 1.0 {
+        // Over the dock, whichever of the two was touched last.
+        ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, id));
+    }
+    egui::Area::new(id).order(egui::Order::Middle).fixed_pos(rect.min).fade_in(false).interactable(app.np_open).show(ctx, |ui| {
+        // Swallow input so the page underneath doesn't react; on its way out it lets it.
+        ui.allocate_rect(rect, if app.np_open { Sense::click_and_drag() } else { Sense::hover() });
+        if !app.fullscreen && app.np_open {
+            super::titlebar::drag_area(ui, Rect::from_min_size(rect.min, vec2(rect.width(), super::titlebar::HEIGHT)), "now-playing");
+        }
+        let mut back = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        back.multiply_opacity(np_motion::backdrop_alpha(open));
+        background(app, ctx, &back.painter_at(rect), rect);
+        show(app, ui, rect, now);
+    });
+}
+
+/// Where the player's cover goes when it closes: the mini player's, or its usual corner
+/// on a page that shows none.
+fn cover_home(app: &App, screen: Rect, insets: Insets) -> Rect {
+    app.mini_cover.unwrap_or_else(|| Rect::from_min_size(pos2(screen.left() + insets.left + 20.0, screen.bottom() - insets.bottom - 72.0), Vec2::splat(48.0)))
+}
+
+/// The cover at `at`, on its way between the player's own place `from` and the mini
+/// player's: its shadow goes and its corners tighten with it. `large`: the artwork
+/// view's, not a panel's small one.
+fn cover(app: &mut App, ui: &mut Ui, at: Rect, from: Rect, large: bool, track: &Track) {
+    let open = app.np_motion.open();
+    if !large {
+        widgets::paint_cover_px(ui, at, &track.thumbs, shape::TILE_SMALL, 1.0, (from.width() * ui.ctx().pixels_per_point()) as u32);
+        return;
+    }
+    let radius = egui::lerp(shape::TILE_SMALL..=m3::round(shape::ARTWORK), open);
+    let mut under = ui.new_child(egui::UiBuilder::new().max_rect(at));
+    under.multiply_opacity(np_motion::controls_alpha(open));
+    if material::style().outlined() {
+        // Sticker: the cover is a card, with a second card behind it instead of a shadow.
+        m3::plate(&under, at, radius, material::scheme().surface_container, m3::Stack::Card);
+    } else {
+        widgets::soft_shadow(&under, at, radius, 40.0 * open, 0.35);
+    }
+    // A song with no picture has a see-through tile: on its way over the page it stands on
+    // a solid one, or the page would show through it.
+    ui.painter().rect_filled(at, radius, material::scheme().surface_container_high.gamma_multiply(((1.0 - open) * 8.0).min(1.0)));
+    let px = (from.width() * ui.ctx().pixels_per_point()) as u32;
+    widgets::paint_cover_xfade_px(ui, egui::Id::unique("np-art"), at, &track.thumbs, radius, 1.0, px);
+    // Apple's motion sleeve, over the still until its first frame arrives.
+    if let Some(album) = track.album.as_ref().map(|a| a.name.clone()).filter(|a| !a.is_empty()) {
+        let artist = track.artists.first().map(|a| a.name.clone()).unwrap_or_else(|| track.artist_line());
+        app.apple_cover(&album, &artist, Some(&track.title));
+        if let Some(s) = app.apple_sprite(ui.ctx(), &album, &artist, Some(&track.title), px) {
+            widgets::paint_motion(ui, at, radius, &s);
+        }
+    }
+}
+
+/// Pull the cover down to put the player away: it follows the finger, and let go far or
+/// fast enough it runs on to the mini player; short of that it comes back up.
+fn pull(app: &mut App, ui: &Ui, at: Rect, travel: f32, height: f32) {
+    if !app.np_open {
+        return;
+    }
+    let pull = ui.interact(at, egui::Id::unique("np-art-pull"), Sense::drag());
+    let y = ui.input(|i| i.pointer.interact_pos()).map(|p| p.y);
+    if pull.drag_started()
+        && let Some(y) = y
+    {
+        app.np_motion.grab(y, travel);
+    }
+    if pull.dragged() {
+        if let Some(y) = y {
+            app.np_motion.drag(y, travel);
+        }
+        ui.ctx().request_repaint();
+    } else if pull.drag_stopped() {
+        let vy = ui.input(|i| i.pointer.velocity().y);
+        if super::sheet::dismissed((1.0 - app.np_motion.open()) * travel, vy, height) {
+            app.np_open = false;
+        }
+        app.np_motion.release(vy, travel);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Draw the player over `rect` (the whole screen): the artwork view, or the panel that
+/// was asked for.
+fn show(app: &mut App, ui: &mut Ui, rect: Rect, now: f64) {
     let Some(current) = app.current().cloned() else { return };
     // An Automix handoff keeps the outgoing song here until the next one is the louder
     // of the two: its title, seek bar and lyrics lag the queue's switch.
@@ -316,13 +412,31 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, rect: Rect, now: f64) {
     };
     // One view at a time takes the touches: the old one fades out, then the new one in.
     let p = ctx.animate_bool_with_time(egui::Id::unique("np-phone-panel"), tab != NpTab::Art, 0.24 * theme::SPEED);
+    let art = p < 0.5;
+    let turn = theme::ease_out(if art { 1.0 - 2.0 * p } else { 2.0 * p - 1.0 });
+    let from = if art { art_geom(rect, insets).art } else { panel_geom(rect, insets).cover };
+    let home = cover_home(app, rect, insets);
+    if art {
+        let at = np_motion::cover_at(from, home, app.np_motion.open());
+        pull(app, ui, at, home.center().y - from.center().y, rect.height());
+    }
+    // Read after the pull, so the cover is where the finger is now.
+    let open = app.np_motion.open();
+    let mut sleeve = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    sleeve.multiply_opacity(turn);
+    cover(app, &mut sleeve, np_motion::cover_at(from, home, open), from, art, &track);
+
+    let controls = np_motion::controls_alpha(open);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    if p < 0.5 {
-        child.multiply_opacity(theme::ease_out(1.0 - 2.0 * p));
-        art_view(app, &mut child, rect, insets, &track, &heard, now);
+    child.multiply_opacity(turn * controls);
+    if controls <= 0.0 {
+        return;
+    }
+    let sunk = rect.translate(vec2(0.0, (1.0 - open) * SINK));
+    if art {
+        art_view(app, &mut child, sunk, insets, &track, &heard, now);
     } else {
-        child.multiply_opacity(theme::ease_out(2.0 * p - 1.0));
-        panel_view(app, &mut child, rect, insets, panel, &track, &heard, now);
+        panel_view(app, &mut child, sunk, insets, panel, &track, &heard, now);
     }
 }
 
@@ -351,41 +465,6 @@ fn art_view(app: &mut App, ui: &mut Ui, screen: Rect, insets: Insets, track: &Tr
     let menu = m3::IconButton::new(glyphs::MORE, "Options").show_at(ui, g.menu.center(), id.with("options"));
     nowplaying::options_popup(app, &menu, heard, false);
 
-    // The artwork.
-    let art_radius = m3::round(shape::ARTWORK);
-    if material::style().outlined() {
-        // Sticker: the cover is a card, with a second card behind it instead of a shadow.
-        m3::plate(ui, g.art, art_radius, material::scheme().surface_container, m3::Stack::Card);
-    } else {
-        widgets::soft_shadow(ui, g.art, shape::ARTWORK, 40.0, 0.35);
-    }
-    // Pull the cover down to put the player away: it follows the finger, and let go far
-    // or fast enough it closes to the mini player; short of that it comes back up.
-    let pull = ui.interact(g.art, id.with("np-art-pull"), Sense::drag());
-    if pull.dragged() {
-        let moved = ui.input(|i| i.pointer.press_origin().zip(i.pointer.interact_pos()).map(|(from, at)| at.y - from.y));
-        app.np_pull = moved.unwrap_or(0.0).max(0.0);
-    } else if pull.drag_stopped() {
-        if super::sheet::dismissed(app.np_pull, ui.input(|i| i.pointer.velocity().y), screen.height()) {
-            app.np_open = false;
-        }
-    } else if app.np_open && app.np_pull > 0.0 {
-        app.np_pull *= (-ui.input(|i| i.stable_dt).min(0.1) / 0.07).exp();
-        if app.np_pull < 0.5 {
-            app.np_pull = 0.0;
-        }
-        ui.ctx().request_repaint();
-    }
-    let px = (g.art.width() * ui.ctx().pixels_per_point()) as u32;
-    widgets::paint_cover_xfade_px(ui, egui::Id::unique("np-art"), g.art, &track.thumbs, art_radius, 1.0, px);
-    // Apple's motion sleeve, over the still until its first frame arrives.
-    if let Some(album) = track.album.as_ref().map(|a| a.name.clone()).filter(|a| !a.is_empty()) {
-        let artist = track.artists.first().map(|a| a.name.clone()).unwrap_or_else(|| track.artist_line());
-        app.apple_cover(&album, &artist, Some(&track.title));
-        if let Some(s) = app.apple_sprite(ui.ctx(), &album, &artist, Some(&track.title), px) {
-            widgets::paint_motion(ui, g.art, shape::ARTWORK, &s);
-        }
-    }
     // A handoff still shows the outgoing song; the stats are the incoming one's.
     if app.mix_hold().is_none() {
         nowplaying::nerd_stats(app, ui, g.art, false);
@@ -612,7 +691,6 @@ fn panel_view(app: &mut App, ui: &mut Ui, screen: Rect, insets: Insets, tab: NpT
     let g = panel_geom(screen, insets);
     let id = ui.scope_id();
 
-    widgets::paint_cover(ui, g.cover, &track.thumbs, shape::TILE_SMALL, 1.0);
     m3::two_lines(ui, g.text.left(), g.text.center().y, g.text.width(), &track.title, Type::TitleMedium, m.on_surface, &track.artist_line(), Type::BodyMedium, m.on_surface_variant);
     if m3::IconButton::new(icon::CHEVRON_DOWN, "Back to the player").style(m3::IconStyle::Overlay).size(m3::TOUCH).show_at(ui, g.close.center(), id.with("close")).clicked() {
         app.np_tab = NpTab::Art;

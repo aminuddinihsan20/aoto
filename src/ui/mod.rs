@@ -24,6 +24,7 @@ mod m3;
 mod mini;
 mod notes;
 mod nowplaying;
+mod np_motion;
 mod np_phone;
 mod pages;
 mod phone;
@@ -573,9 +574,10 @@ pub struct App {
     /// Phone: the song and the destinations share one card at the foot of the screen
     /// (Settings › Appearance › Navigation), not a bar with the mini player over it.
     dock: bool,
-    /// Phone: how far the player is pulled down by its cover, in points (let go far
-    /// enough, it closes to the mini player).
-    np_pull: f32,
+    /// Material phone: how open the player is, moved by a finger on its cover or a spring.
+    np_motion: np_motion::Motion,
+    /// Where the mini player's cover was last laid out: the player's cover goes there.
+    mini_cover: Option<egui::Rect>,
     np_tab: NpTab,
     queue_open: bool,
     fullscreen: bool,
@@ -965,7 +967,8 @@ impl App {
             wheel_pending: egui::Vec2::ZERO,
             wheel_mods: egui::Modifiers::NONE,
             np_open: false,
-            np_pull: 0.0,
+            np_motion: Default::default(),
+            mini_cover: None,
             local_query: String::new(),
             local_order: crate::local::Order::from_code(&get("local_order").unwrap_or_default()),
             dock: get("dock").is_none_or(|v| v == "1"),
@@ -1551,7 +1554,15 @@ impl eframe::App for App {
         self.sync_look();
         let look = self.look();
         // Now playing is dark; once it's most of the way up, so is the player bar under it.
-        let np = theme::anim_bool(&ctx, "np-open", self.np_open && self.current().is_some(), 0.42);
+        let np_up = self.np_open && self.current().is_some();
+        let np = if m3::on() {
+            if self.np_motion.step(np_up, now, ctx.input(|i| i.pointer.any_down() || i.pointer.any_released())) {
+                ctx.request_repaint();
+            }
+            self.np_motion.open()
+        } else {
+            theme::anim_bool(&ctx, "np-open", np_up, 0.42)
+        };
         // The player covers the pages: the old looks' player is dark whatever the mode,
         // Material You's is light on light pages.
         let player_light = phone_material() && self.light_pages(&ctx);
@@ -1573,7 +1584,7 @@ impl eframe::App for App {
         let app_style = &look.app;
         // Once now playing has slid all the way up it hides everything but the player
         // bar, so the pages and the full-screen background under it aren't drawn.
-        let covered = !self.fullscreen && np >= 1.0;
+        let covered = !self.fullscreen && if m3::on() { self.np_motion.covers() } else { np >= 1.0 };
         let bar_strip = egui::Rect::from_min_max(egui::pos2(screen.left(), screen.bottom() - self.bar_height()), screen.max);
         titlebar::set_fullscreen(&ctx, self.fullscreen);
         // The mini player, or nothing but the background while the window changes size.
