@@ -16,6 +16,7 @@ mod art;
 mod audio;
 pub mod auto;
 mod backend;
+mod best_part;
 mod bidi;
 mod deeplink;
 mod dash;
