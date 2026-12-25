@@ -85,7 +85,27 @@ impl App {
                 self.queue.index = Some(i);
                 self.play_current();
             }
-            Action::QueueRemove(i) => self.queue.remove(i),
+            Action::QueueRemove(rows) => {
+                if let Some(taken) = self.queue.take(&rows) {
+                    let msg = taken.summary();
+                    self.queue_changed();
+                    self.offer_undo(msg, taken);
+                }
+            }
+            Action::QueueClear => {
+                let rows: Vec<usize> = self.queue.upcoming_rows().collect();
+                if let Some(taken) = self.queue.take(&rows) {
+                    self.queue_changed();
+                    self.offer_undo("Cleared up next", taken);
+                }
+            }
+            Action::QueueUndo => {
+                // Its message goes with it, whether or not the queue still takes the songs.
+                self.toast = None;
+                if self.queue_undo.take().is_some_and(|undo| undo.accept(&mut self.queue, self.clock)) {
+                    self.queue_changed();
+                }
+            }
             Action::QueueMove(i, dir) => {
                 self.queue.shift(i, dir);
                 self.prefetch_next();

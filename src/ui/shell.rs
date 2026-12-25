@@ -1131,6 +1131,8 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             ui.checkbox(&mut app.autoplay, egui::RichText::new("Autoplay similar songs").color(theme::text_dim())).on_hover_cursor(egui::CursorIcon::PointingHand);
             ui.add_space(6.0);
         }
+        // In a party only its host drives, a guest isn't offered what would be turned down.
+        let edits = !app.jam.locked();
         let (queue, liked, acts, has_current) = (&app.queue.tracks, &app.liked, &mut app.actions, app.queue.index.is_some());
         widgets::visible_rows_of(ui, queue.len() - start, widgets::track_row_height(), |ui, k| {
             let i = start + k;
@@ -1139,8 +1141,8 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             let current = k == 0 && has_current;
             let o = widgets::RowOpts {
                 current,
-                queue_remove: (!current).then_some(i),
-                queue_move: (!current && queue.len() > 1).then(|| (i, k > 1, i + 1 < queue.len())),
+                queue_remove: (edits && !current).then_some(i),
+                queue_move: (edits && !current && queue.len() > 1).then(|| (i, k > 1, i + 1 < queue.len())),
                 ..rows.opts(liked, t, None, false)
             };
             let resp = widgets::track_row(ui, t, &o, acts);
@@ -1165,11 +1167,36 @@ fn autoplay_row(ui: &mut Ui, on: &mut bool) {
 
 // ------------------------------------------------------------------ toast
 
+/// Between a toast's text and its action.
+const TOAST_GAP: f32 = 12.0;
+
+/// How wide the Material toast's action is for a label `label` wide: room round the
+/// label, and never narrower than a finger.
+fn toast_action_width(label: f32) -> f32 {
+    (label + 24.0).max(super::m3::TOUCH)
+}
+
+/// How wide the Material toast's text may run in `room` (the screen less its side
+/// margins), beside an action `action` wide when it has one.
+fn toast_text_width(room: f32, action: Option<f32>) -> f32 {
+    let taken = match action {
+        Some(action) => 16.0 + TOAST_GAP + action + 4.0,
+        None => 32.0,
+    };
+    (room - taken).clamp(120.0, 520.0)
+}
+
 pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
     let Some((msg, shown)) = &app.toast else { return };
     if *shown < 0.0 {
         return;
     }
+    // Undo goes once the queue has moved on; what it said was removed stays its time.
+    if app.queue_undo.as_ref().is_some_and(|undo| !undo.open(&app.queue, now)) {
+        app.queue_undo = None;
+    }
+    let undo = app.queue_undo.is_some();
+    let mut undone = false;
     let age = (now - shown) as f32;
     let t = theme::ease_out(age / 0.25) * (1.0 - ((age - 4.1) / 0.4).clamp(0.0, 1.0));
     let screen = ctx.content_rect();
@@ -1183,11 +1210,32 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
             if super::m3::on() {
                 // Material's snackbar: the surface's colours the other way round.
                 let m = crate::material::scheme();
-                egui::Frame::new().fill(m.on_surface).corner_radius(super::m3::soft(crate::material::shape::CHIP) as u8).inner_margin(egui::Margin::symmetric(16, 14)).shadow(egui::epaint::Shadow { offset: [0, 4], blur: 12, spread: 0, color: theme::shade(0.35) }).show(ui, |ui| {
-                    let g = super::m3::galley_wrapped(ui, msg.as_str(), crate::material::Type::BodyMedium, m.surface, (screen.width() - 32.0 - 32.0).clamp(120.0, 520.0), 6);
-                    let (rect, _) = ui.allocate_exact_size(g.size(), Sense::hover());
-                    ui.painter().galley(rect.min, g, m.surface);
-                });
+                let frame = egui::Frame::new().fill(m.on_surface).corner_radius(super::m3::soft(crate::material::shape::CHIP) as u8).shadow(egui::epaint::Shadow { offset: [0, 4], blur: 12, spread: 0, color: theme::shade(0.35) });
+                let room = screen.width() - 32.0;
+                if undo {
+                    // Its action ends the bar, a finger tall: the text keeps what is left.
+                    frame.inner_margin(egui::Margin { left: 16, right: 4, top: 0, bottom: 0 }).show(ui, |ui| {
+                        let ink = crate::material::inverse_primary();
+                        let label = super::m3::galley(ui, "Undo", crate::material::Type::LabelLarge, ink, 120.0);
+                        let button = toast_action_width(label.size().x);
+                        let g = super::m3::galley_wrapped(ui, msg.as_str(), crate::material::Type::BodyMedium, m.surface, toast_text_width(room, Some(button)), 6);
+                        let (rect, _) = ui.allocate_exact_size(vec2(g.size().x + TOAST_GAP + button, (g.size().y + 28.0).max(super::m3::TOUCH)), Sense::hover());
+                        ui.painter().galley(pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, m.surface);
+                        let hit = Rect::from_min_max(pos2(rect.right() - button, rect.top()), rect.max);
+                        let resp = named(ui.interact(hit, ui.scope_id().with("toast-undo"), Sense::click()), "Undo");
+                        if resp.is_pointer_button_down_on() {
+                            ui.painter().rect_filled(Rect::from_center_size(hit.center(), vec2(button, 40.0)), crate::material::style().round(20.0), ink.gamma_multiply(0.12));
+                        }
+                        ui.painter().galley(hit.center() - label.size() / 2.0, label, ink);
+                        undone = resp.clicked();
+                    });
+                } else {
+                    frame.inner_margin(egui::Margin::symmetric(16, 14)).show(ui, |ui| {
+                        let g = super::m3::galley_wrapped(ui, msg.as_str(), crate::material::Type::BodyMedium, m.surface, toast_text_width(room, None), 6);
+                        let (rect, _) = ui.allocate_exact_size(g.size(), Sense::hover());
+                        ui.painter().galley(rect.min, g, m.surface);
+                    });
+                }
                 return;
             }
             egui::Frame::new()
@@ -1198,13 +1246,49 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
                 .show(ui, |ui| {
                     // Wraps within the screen on a phone (the frame adds 36 and the sides 16 each).
                     ui.set_max_width(520.0_f32.min((screen.width() - 32.0 - 36.0).max(120.0)));
-                    ui.label(egui::RichText::new(msg.as_str()).font(theme::regular(14.0)).color(theme::text()));
+                    if undo {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = TOAST_GAP;
+                            let g = ui.painter().layout(msg.clone(), theme::regular(14.0), theme::text(), (ui.available_width() - 110.0).max(120.0));
+                            let (rect, _) = ui.allocate_exact_size(g.size(), Sense::hover());
+                            ui.painter().galley(rect.min, g, theme::text());
+                            undone = widgets::pill(ui, "Undo", None, false).clicked();
+                        });
+                    } else {
+                        ui.label(egui::RichText::new(msg.as_str()).font(theme::regular(14.0)).color(theme::text()));
+                    }
                 });
         });
+    if undone {
+        app.actions.push(Action::QueueUndo);
+    }
     // Frames only while it fades in or out; in between it just waits.
     if (0.25..4.1).contains(&age) {
         ctx.request_repaint_after(std::time::Duration::from_secs_f32(4.1 - age));
     } else {
         ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_toast_with_an_action_stays_inside_a_phones_width() {
+        for screen in [360.0_f32, 384.0, 393.0, 412.0] {
+            // The screen less the margin kept on each side.
+            let room = screen - 32.0;
+            let action = toast_action_width(34.0);
+            let text = toast_text_width(room, Some(action));
+            assert!(16.0 + text + TOAST_GAP + action + 4.0 <= room, "{screen}");
+            assert!(text >= 200.0, "{screen}: the text keeps most of the line");
+            // Without one the text has the bar to itself.
+            assert_eq!(toast_text_width(room, None), room - 32.0);
+        }
+        // On a wide window the text stops at a readable width.
+        assert_eq!(toast_text_width(1400.0, None), 520.0);
+        // A short label still leaves a finger's width to press.
+        assert_eq!(toast_action_width(10.0), super::super::m3::TOUCH);
     }
 }

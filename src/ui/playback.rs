@@ -519,6 +519,13 @@ impl App {
         }
     }
 
+    /// Songs left the queue by hand or came back: what plays next may be another song
+    /// now, to fetch ahead, and with nothing left after this one Autoplay looks for more.
+    pub(super) fn queue_changed(&mut self) {
+        self.prefetch_next();
+        self.top_up();
+    }
+
     pub(super) fn next(&mut self) {
         if self.jam.locked() {
             return self.toast("Only the host can change the party");

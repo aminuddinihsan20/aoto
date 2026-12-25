@@ -628,7 +628,7 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, acts: &mut Vec<Actio
 
 pub(crate) fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, acts: &mut Vec<Action>) {
     match &c.target {
-        Target::Song(t) => song_menu(ui, t, liked, None, None, acts),
+        Target::Song(t) => song_menu(ui, t, liked, None, None, None, acts),
         t => {
             menu_begin(ui);
             ui.add_space(3.0);
@@ -716,7 +716,8 @@ fn menu_action_star(ui: &mut Ui, liked: bool, label: &str) -> bool {
 }
 
 /// `remove`: the song's row in the open playlist, when it's yours and the song can come out.
-pub fn song_menu(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, queue_move: Option<(usize, bool, bool)>, acts: &mut Vec<Action>) {
+/// `queue_remove`: its row in the queue, when it's a queue row that can be taken out.
+pub fn song_menu(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, queue_remove: Option<usize>, queue_move: Option<(usize, bool, bool)>, acts: &mut Vec<Action>) {
     menu_begin(ui);
     ui.add_space(3.0);
     song_actions(ui, t, liked, remove, true, acts);
@@ -737,6 +738,12 @@ pub fn song_menu(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, que
         if down && menu_action(ui, Some(icon::CHEVRON_DOWN), "Move down") {
             acts.push(Action::QueueMove(i, 1));
         }
+    }
+    // A finger has no hover for the row's own remove button to show under.
+    if let Some(i) = queue_remove
+        && menu_action(ui, Some(icon::LIST_MINUS), "Remove from queue")
+    {
+        acts.push(Action::QueueRemove(vec![i]));
     }
     if menu_action(ui, Some(icon::RADIO), "Start radio") {
         acts.push(Action::Radio(t.clone()));
@@ -1082,12 +1089,12 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         ui.painter().circle_filled(slot.center(), 14.0, theme::panel(0.6));
         icon_at(ui, slot.center(), icon::X, 14.0, theme::text());
         if xr.clicked() {
-            acts.push(Action::QueueRemove(i));
+            acts.push(Action::QueueRemove(vec![i]));
         }
     }
-    egui::Popup::menu(&more).show(|ui| song_menu(ui, t, o.liked, o.remove, o.queue_move, acts));
+    egui::Popup::menu(&more).show(|ui| song_menu(ui, t, o.liked, o.remove, o.queue_remove, o.queue_move, acts));
     // Right-click anywhere on the row opens the same menu.
-    egui::Popup::context_menu(&resp).show(|ui| song_menu(ui, t, o.liked, o.remove, o.queue_move, acts));
+    egui::Popup::context_menu(&resp).show(|ui| song_menu(ui, t, o.liked, o.remove, o.queue_remove, o.queue_move, acts));
     resp
 }
 
@@ -1192,7 +1199,7 @@ fn track_row_material(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action
         (Some(i), _) => {
             let at = pos2(g.trailing_right - m3::TOUCH / 2.0 + 8.0, cy);
             if m3::IconButton::new(icon::X, "Remove from queue").show_at(ui, at, base.id.with("rm")).clicked() {
-                acts.push(Action::QueueRemove(i));
+                acts.push(Action::QueueRemove(vec![i]));
             }
         }
         (None, Some(d)) => {
@@ -1201,9 +1208,9 @@ fn track_row_material(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action
         (None, None) => {}
     }
     let more = m3::IconButton::new(super::glyphs::MORE, "Song options").show_at(ui, more_at, base.id.with("more"));
-    egui::Popup::menu(&more).show(|ui| song_menu(ui, t, o.liked, o.remove, o.queue_move, acts));
+    egui::Popup::menu(&more).show(|ui| song_menu(ui, t, o.liked, o.remove, o.queue_remove, o.queue_move, acts));
     // A long press anywhere on the row opens the same menu.
-    egui::Popup::context_menu(&resp).show(|ui| song_menu(ui, t, o.liked, o.remove, o.queue_move, acts));
+    egui::Popup::context_menu(&resp).show(|ui| song_menu(ui, t, o.liked, o.remove, o.queue_remove, o.queue_move, acts));
     resp
 }
 

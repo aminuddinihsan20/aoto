@@ -228,6 +228,13 @@ pub fn scheme_for(light: bool) -> &'static Scheme {
     pick(look(), light, PURE_BLACK.load(std::sync::atomic::Ordering::Relaxed))
 }
 
+/// The ink of an action on a bar drawn the other way round, light on dark pages and
+/// dark on light ones (a toast, filled with `on_surface`): Material's inverse primary,
+/// the primary colour of the pages' other mode.
+pub fn inverse_primary() -> Color32 {
+    scheme_for(!crate::theme::light()).primary
+}
+
 /// Which of the app's looks is drawn (Settings › Appearance › Theme). Both use the
 /// Material layouts; they differ in colours and in how a card or a button is drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -744,6 +751,18 @@ mod tests {
         assert_eq!(s.tone(Tone::Background), s.surface);
         assert_eq!(s.tone(Tone::Menu), s.surface_container);
         assert_eq!(s.tone(Tone::Floating), s.surface_container_low);
+    }
+
+    #[test]
+    fn an_action_on_a_toast_reads_against_it_in_every_look_and_mode() {
+        for look in Look::ALL {
+            for (light, black) in [(true, false), (false, false), (false, true)] {
+                // The toast is filled with the pages' text colour; its action is inked
+                // with the other mode's primary.
+                let (bar, action) = (pick(look, light, black).on_surface, pick(look, !light, black).primary);
+                assert!(contrast(bar, action) >= 4.5, "{look:?} light={light} black={black}: {}", contrast(bar, action));
+            }
+        }
     }
 
     /// How far apart two colours are in brightness, as WCAG counts contrast (1..21).

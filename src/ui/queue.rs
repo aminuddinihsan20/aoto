@@ -59,6 +59,55 @@ pub struct Queue {
     pub fill: Option<QueueFill>,
 }
 
+/// How long Undo is offered after songs are taken out of the queue, in seconds: for as
+/// long as the message that carries it shows.
+pub const UNDO_SECS: f64 = 4.5;
+
+/// Songs taken out of the queue, with what it takes to put them back where they were.
+pub struct Taken {
+    /// Each song with the place it had, first to last.
+    songs: Vec<(usize, Track)>,
+    /// What was left, in order, and which of them was playing: the songs go back only
+    /// into a queue that still starts like this.
+    left: Vec<String>,
+    index: Option<usize>,
+}
+
+impl Taken {
+    /// What the message says was done: one song by its title, several by their number.
+    pub fn summary(&self) -> String {
+        match &self.songs[..] {
+            [(_, one)] => format!("Removed \u{201c}{}\u{201d}", one.title),
+            songs => format!("Removed {} songs", songs.len()),
+        }
+    }
+}
+
+/// The offer to put back what was just taken out, open for `UNDO_SECS`.
+pub struct Undo {
+    taken: Taken,
+    until: f64,
+}
+
+impl Undo {
+    /// `now`: seconds since the app started.
+    pub fn offer(taken: Taken, now: f64) -> Self {
+        Self { taken, until: now + UNDO_SECS }
+    }
+
+    /// Whether Undo would still put the songs back: its time isn't over, and the queue
+    /// is still what the removal left.
+    pub fn open(&self, queue: &Queue, now: f64) -> bool {
+        now <= self.until && queue.holds(&self.taken)
+    }
+
+    /// Undo: the songs go back where they were. False, and nothing changes, once the
+    /// offer is over.
+    pub fn accept(self, queue: &mut Queue, now: f64) -> bool {
+        now <= self.until && queue.put_back(self.taken)
+    }
+}
+
 /// How many songs before and after the current one a saved session keeps: liked-songs
 /// queues can run to 1000+ songs.
 const SAVED_BEFORE: usize = 50;
@@ -179,14 +228,68 @@ impl Queue {
         true
     }
 
-    /// Take song `i` out, unless it's the one playing.
-    pub fn remove(&mut self, i: usize) {
-        if i < self.tracks.len() && Some(i) != self.index {
-            self.tracks.remove(i);
-            if let Some(cur) = self.index.filter(|&c| c > i) {
-                self.index = Some(cur - 1);
+    /// Take the songs at `rows` out, all but the one playing, which stays where it is.
+    /// What comes back is what Undo needs; `None` when nothing was taken.
+    pub fn take(&mut self, rows: &[usize]) -> Option<Taken> {
+        let mut rows: Vec<usize> = rows.iter().copied().filter(|&i| i < self.tracks.len() && Some(i) != self.index).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        if rows.is_empty() {
+            return None;
+        }
+        // The song playing moves up by as many as were taken from before it.
+        let index = self.index.map(|cur| cur - rows.iter().filter(|&&i| i < cur).count());
+        let mut songs = Vec::with_capacity(rows.len());
+        let mut kept = Vec::with_capacity(self.tracks.len() - rows.len());
+        let mut rows = rows.into_iter().peekable();
+        for (i, t) in std::mem::take(&mut self.tracks).into_iter().enumerate() {
+            if rows.next_if_eq(&i).is_some() {
+                songs.push((i, t));
+            } else {
+                kept.push(t);
             }
         }
+        self.tracks = kept;
+        self.index = index;
+        Some(Taken { songs, left: self.tracks.iter().map(|t| t.id.clone()).collect(), index })
+    }
+
+    /// The rows after the song playing: what clearing up next takes out.
+    pub fn upcoming_rows(&self) -> std::ops::Range<usize> {
+        self.index.map_or(0, |i| i + 1).min(self.tracks.len())..self.tracks.len()
+    }
+
+    /// Whether the queue is still as taking `taken` out left it: the same songs in the
+    /// same order with the same one playing. Songs that joined its end since (radio, a
+    /// playlist's next page) don't count, unless one of them is a song that was taken.
+    pub fn holds(&self, taken: &Taken) -> bool {
+        let Some((left, added)) = self.tracks.split_at_checked(taken.left.len()) else { return false };
+        self.index == taken.index
+            && left.iter().zip(&taken.left).all(|(t, id)| t.id == *id)
+            && !added.iter().any(|t| taken.songs.iter().any(|(_, s)| s.id == t.id))
+    }
+
+    /// Put `taken` back where each song was, around the song playing, which neither
+    /// moves nor restarts. False, and nothing changes, when the queue has moved on.
+    pub fn put_back(&mut self, taken: Taken) -> bool {
+        if !self.holds(&taken) {
+            return false;
+        }
+        let mut index = self.index;
+        let mut all = Vec::with_capacity(self.tracks.len() + taken.songs.len());
+        let mut rest = std::mem::take(&mut self.tracks).into_iter();
+        for (place, song) in taken.songs {
+            // What stood before its place stands there again by now.
+            all.extend(rest.by_ref().take(place.saturating_sub(all.len())));
+            if let Some(cur) = index.filter(|&cur| place <= cur) {
+                index = Some(cur + 1);
+            }
+            all.push(song);
+        }
+        all.extend(rest);
+        self.tracks = all;
+        self.index = index;
+        true
     }
 
     /// Slide queue row `i` one place — `dir` negative moves it up. Only what's still to
@@ -244,7 +347,7 @@ impl Queue {
 
 #[cfg(test)]
 mod tests {
-    use super::{Queue, QueueFill, Repeat, Track};
+    use super::{Queue, QueueFill, Repeat, Track, Undo};
 
     #[test]
     fn the_repeat_button_goes_from_off_to_all_to_one_and_back() {
@@ -331,12 +434,174 @@ mod tests {
 
         // Taking one out keeps the song playing where it is; the one playing stays.
         q.index = Some(2);
-        q.remove(0);
+        assert!(q.take(&[0]).is_some());
         assert_eq!(ids(&q), ["b", "c"]);
         assert_eq!(q.current().unwrap().id, "c");
-        q.remove(1);
-        q.remove(5);
+        assert!(q.take(&[1]).is_none());
+        assert!(q.take(&[5]).is_none());
+        assert!(q.take(&[]).is_none());
         assert_eq!(ids(&q), ["b", "c"]);
+    }
+
+    #[test]
+    fn songs_taken_out_come_back_where_they_were() {
+        let mut q = queue(&["a", "b", "now", "c", "d", "e"], 2, Repeat::Off);
+        // In any order, a row twice, the song playing among them: it stays.
+        let taken = q.take(&[4, 0, 2, 4, 5]).unwrap();
+        assert_eq!(ids(&q), ["b", "now", "c"]);
+        assert_eq!((q.index, q.current().unwrap().id.as_str()), (Some(1), "now"));
+        assert_eq!(taken.summary(), "Removed 3 songs");
+        // The session saved meanwhile holds what is left; after Undo, all of it again.
+        assert_eq!(q.saved().unwrap().0.len(), 3);
+        assert!(q.holds(&taken));
+        assert!(q.put_back(taken));
+        assert_eq!(ids(&q), ["a", "b", "now", "c", "d", "e"]);
+        assert_eq!((q.index, q.current().unwrap().id.as_str()), (Some(2), "now"));
+        assert_eq!(q.saved().unwrap(), (&q.tracks[..], 2));
+    }
+
+    #[test]
+    fn what_was_taken_out_is_named_or_counted() {
+        let mut q = queue(&["now", "Night Bus", "c"], 0, Repeat::Off);
+        assert_eq!(q.take(&[1]).unwrap().summary(), "Removed \u{201c}Night Bus\u{201d}");
+        let mut q = queue(&["now", "b", "c"], 0, Repeat::Off);
+        assert_eq!(q.take(&[1, 2]).unwrap().summary(), "Removed 2 songs");
+    }
+
+    #[test]
+    fn undo_brings_back_the_song_that_was_to_play_next() {
+        // It may have been fetched ahead already: what plays next follows the queue both ways.
+        let mut q = queue(&["now", "next", "later"], 0, Repeat::Off);
+        let taken = q.take(&[1]).unwrap();
+        assert_eq!(q.upcoming().unwrap().id, "later");
+        assert!(q.put_back(taken));
+        assert_eq!(q.upcoming().unwrap().id, "next");
+        assert_eq!((q.index, q.current().unwrap().id.as_str()), (Some(0), "now"));
+        // The last song taken out: nothing plays next, and with repeat the first would.
+        let mut q = queue(&["a", "now", "last"], 1, Repeat::All);
+        let taken = q.take(&[2]).unwrap();
+        assert!(q.at_end());
+        assert_eq!(q.upcoming().unwrap().id, "a");
+        assert!(q.put_back(taken));
+        assert_eq!(q.upcoming().unwrap().id, "last");
+    }
+
+    #[test]
+    fn clearing_up_next_takes_everything_after_the_song_playing() {
+        let mut q = queue(&["a", "now", "b", "c"], 1, Repeat::Off);
+        assert_eq!(q.upcoming_rows(), 2..4);
+        let rows: Vec<usize> = q.upcoming_rows().collect();
+        let taken = q.take(&rows).unwrap();
+        assert_eq!(ids(&q), ["a", "now"]);
+        assert!(q.at_end());
+        // Nothing is up next: there is nothing to clear.
+        assert!(q.upcoming_rows().is_empty());
+        assert!(q.put_back(taken));
+        assert_eq!(ids(&q), ["a", "now", "b", "c"]);
+        assert!(Queue::new(Repeat::Off).upcoming_rows().is_empty());
+    }
+
+    #[test]
+    fn undo_is_over_once_another_song_plays() {
+        // The queue went on by itself, or the listener went back or picked a song.
+        for moved in [Queue::advance as fn(&mut Queue) -> bool, Queue::back, |q| std::mem::replace(&mut q.index, Some(3)).is_some()] {
+            let mut q = queue(&["a", "now", "b", "c", "d"], 1, Repeat::Off);
+            let taken = q.take(&[2]).unwrap();
+            assert!(moved(&mut q));
+            let (left, index) = (ids(&q).join(" "), q.index);
+            assert!(!q.holds(&taken));
+            assert!(!q.put_back(taken));
+            assert_eq!((ids(&q).join(" "), q.index), (left, index));
+        }
+    }
+
+    #[test]
+    fn undo_still_works_while_a_playlist_fills_the_queue() {
+        let mut q = Queue::new(Repeat::Off);
+        q.replace(vec![track("now"), track("a"), track("b")], 0, filling("PL1", 1, false));
+        let taken = q.take(&[1]).unwrap();
+        // Its next page joins the end: what was taken still has its place.
+        q.fill_from("PL1", 1, vec![track("c"), track("d")], true, true).unwrap();
+        assert!(q.put_back(taken));
+        assert_eq!(ids(&q), ["now", "a", "b", "c", "d"]);
+        assert_eq!(q.index, Some(0));
+        // The playlist goes on filling it.
+        q.fill_from("PL1", 1, vec![track("e")], false, true).unwrap();
+        assert_eq!(ids(&q), ["now", "a", "b", "c", "d", "e"]);
+
+        // Playback had reached the end and waits for the next page: it still does.
+        let mut q = Queue::new(Repeat::Off);
+        q.replace(vec![track("now"), track("a")], 0, filling("PL1", 1, false));
+        let taken = q.take(&[1]).unwrap();
+        assert!(!q.advance());
+        assert!(q.put_back(taken));
+        assert_eq!(q.index, Some(0));
+        assert!(q.fill_from("PL1", 1, vec![track("b")], true, true).unwrap().ran_out);
+    }
+
+    #[test]
+    fn undo_is_over_once_up_next_has_another_order() {
+        let songs: Vec<String> = (0..40).map(|i| i.to_string()).collect();
+        let refs: Vec<&str> = songs.iter().map(String::as_str).collect();
+        // Shuffle pressed in between.
+        let mut q = queue(&refs, 0, Repeat::Off);
+        let taken = q.take(&[5]).unwrap();
+        assert!(q.shuffle_upcoming());
+        let shuffled = ids(&q).join(" ");
+        assert!(!q.put_back(taken));
+        assert_eq!(ids(&q).join(" "), shuffled);
+        // A shuffled playlist's next page, mixed into what was left.
+        let mut q = queue(&refs[..20], 0, Repeat::Off);
+        q.fill = filling("PL1", 1, true);
+        let taken = q.take(&[5]).unwrap();
+        q.fill_from("PL1", 1, (20..40).map(|i| track(&i.to_string())).collect(), true, true).unwrap();
+        assert!(!q.put_back(taken));
+        assert_eq!(q.tracks.len(), 39);
+    }
+
+    #[test]
+    fn a_song_that_came_back_on_its_own_is_not_put_back_twice() {
+        // Radio for the song playing joins the end after up next was cleared.
+        let mut q = queue(&["now", "a", "b"], 0, Repeat::Off);
+        let taken = q.take(&[1, 2]).unwrap();
+        q.add_radio("now", vec![track("x"), track("y")]);
+        assert!(q.holds(&taken), "other songs at the end leave the places as they were");
+        assert!(q.put_back(taken));
+        assert_eq!(ids(&q), ["now", "a", "b", "x", "y"]);
+        let taken = q.take(&[1, 2]).unwrap();
+        q.add_radio("now", vec![track("z"), track("b")]);
+        assert!(!q.put_back(taken));
+        assert_eq!(ids(&q), ["now", "x", "y", "z", "b"]);
+    }
+
+    #[test]
+    fn a_second_removal_ends_the_undo_of_the_first() {
+        let mut q = queue(&["now", "a", "b", "c"], 0, Repeat::Off);
+        let first = q.take(&[1]).unwrap();
+        let second = q.take(&[1]).unwrap();
+        assert!(!q.holds(&first));
+        assert!(q.holds(&second));
+    }
+
+    #[test]
+    fn undo_is_offered_for_a_few_seconds() {
+        let mut q = queue(&["now", "a", "b"], 0, Repeat::Off);
+        let undo = Undo::offer(q.take(&[1]).unwrap(), 100.0);
+        assert!(undo.open(&q, 100.0) && undo.open(&q, 104.4));
+        assert!(!undo.open(&q, 104.6));
+        // Past its time it does nothing.
+        assert!(!undo.accept(&mut q, 104.6));
+        assert_eq!(ids(&q), ["now", "b"]);
+        let undo = Undo::offer(q.take(&[1]).unwrap(), 200.0);
+        assert!(undo.accept(&mut q, 203.0));
+        assert_eq!(ids(&q), ["now", "b"]);
+        // In time, but the queue has moved on: nothing either.
+        let undo = Undo::offer(q.take(&[1]).unwrap(), 300.0);
+        q.enqueue(track("c"));
+        assert!(q.advance());
+        assert!(!undo.open(&q, 301.0));
+        assert!(!undo.accept(&mut q, 301.0));
+        assert_eq!(ids(&q), ["now", "c"]);
     }
 
     #[test]

@@ -135,7 +135,12 @@ pub enum Action {
     Radio(Track),
     Go(Page),
     QueueJump(usize),
-    QueueRemove(usize),
+    /// Queue rows to take out, with Undo offered after.
+    QueueRemove(Vec<usize>),
+    /// Take out everything after the song playing.
+    QueueClear,
+    /// Put back what was last taken out of the queue.
+    QueueUndo,
     /// A queue row one place up (`dir` negative) or down.
     QueueMove(usize, isize),
     /// Open up next (the player's) or the queue drawer (the bar's).
@@ -624,6 +629,10 @@ pub struct App {
     jam: jam::Session,
     signing_in: Arc<AtomicBool>,
     toast: Option<(String, f64)>,
+    /// What was just taken out of the queue: the toast saying so offers to put it back.
+    queue_undo: Option<queue::Undo>,
+    /// Seconds since the app started, as of this frame or background tick.
+    clock: f64,
 
     // updates
     updater: Option<crate::update::Updater>,
@@ -1018,6 +1027,8 @@ impl App {
             xfer: Default::default(),
             jam: Default::default(),
             toast: None,
+            queue_undo: None,
+            clock: 0.0,
             actions: Vec::new(),
             dialog: None,
             share_pending: None,
@@ -1430,6 +1441,14 @@ impl App {
 
     fn toast(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), -1.0));
+        // Another message takes the place of the one that offered Undo.
+        self.queue_undo = None;
+    }
+
+    /// Say what was taken out of the queue, with Undo beside it while the message shows.
+    fn offer_undo(&mut self, msg: impl Into<String>, taken: queue::Taken) {
+        self.toast(msg);
+        self.queue_undo = Some(queue::Undo::offer(taken, self.clock));
     }
 
 
@@ -1548,6 +1567,7 @@ impl eframe::App for App {
                 *t = now;
             } else if now - *t > 4.5 {
                 self.toast = None;
+                self.queue_undo = None;
             }
         }
         // Frame pacing: idle costs nothing. The background drifts slowly, so ~15 fps

@@ -1598,7 +1598,7 @@ pub fn song_tile(ui: &mut Ui, width: f32, t: &Track, o: &widgets::RowOpts, acts:
     if resp.is_pointer_button_down_on() {
         ui.painter().rect_filled(rect, soft(shape::TILE), m.on_surface.gamma_multiply(PRESSED));
     }
-    egui::Popup::context_menu(&resp).show(|ui| widgets::song_menu(ui, t, o.liked, o.remove, o.queue_move, acts));
+    egui::Popup::context_menu(&resp).show(|ui| widgets::song_menu(ui, t, o.liked, o.remove, o.queue_remove, o.queue_move, acts));
     resp
 }
 

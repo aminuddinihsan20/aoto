@@ -949,6 +949,14 @@ fn options_contents(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyr
     // Lyrics first: the source, translation and timing are what the menu is for
     // while the lyrics are up.
     let liked = app.liked.contains(&track.id);
+    // With the queue up, what can be done to all of it. (Not for a party's guest, whose
+    // changes its host would turn down.)
+    if app.np_tab == NpTab::UpNext && !app.jam.locked() && !app.queue.upcoming_rows().is_empty() {
+        if widgets::menu_action(ui, Some(icon::TRASH_2), "Clear up next") {
+            app.actions.push(Action::QueueClear);
+        }
+        menu_divider(ui);
+    }
     if lyrics {
         lyric_options(app, ui);
         menu_divider(ui);

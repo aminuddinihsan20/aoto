@@ -15,6 +15,7 @@ use super::{Action, App, Dialog, HomeState, LibTab, MixFrom, Page, PlayingAs, Re
 
 impl App {
     pub(super) fn pump(&mut self, now: f64) {
+        self.clock = now;
         self.tick_sleep();
         self.media_notification();
         self.resume_for_bluetooth();
