@@ -108,6 +108,76 @@ impl Undo {
     }
 }
 
+/// Queue rows picked for a batch action. A pick is a row and the song it held, so one
+/// whose song is no longer there (up next was shuffled, a party's order took over, a
+/// song before it left) is dropped rather than acted on as another song.
+#[derive(Default)]
+pub struct Picks {
+    on: bool,
+    rows: std::collections::BTreeMap<usize, String>,
+}
+
+impl Picks {
+    /// Rows are being picked: a tap on one picks it instead of playing it.
+    pub fn on(&self) -> bool {
+        self.on
+    }
+
+    /// Start picking, from row `first` when a row's own menu asked.
+    pub fn start(&mut self, queue: &Queue, first: Option<usize>) {
+        *self = Self { on: true, ..Self::default() };
+        if let Some(i) = first {
+            self.toggle(queue, i);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn picked(&self, i: usize) -> bool {
+        self.rows.contains_key(&i)
+    }
+
+    /// The picked rows, first to last.
+    pub fn rows(&self) -> Vec<usize> {
+        self.rows.keys().copied().collect()
+    }
+
+    /// Pick row `i`, or let go of it. The song playing can't be picked.
+    pub fn toggle(&mut self, queue: &Queue, i: usize) {
+        if self.rows.remove(&i).is_none()
+            && let Some(t) = queue.tracks.get(i).filter(|_| Some(i) != queue.index)
+        {
+            self.rows.insert(i, t.id.clone());
+        }
+    }
+
+    /// Every row of `shown` that can be picked is.
+    pub fn all(&self, queue: &Queue, shown: std::ops::Range<usize>) -> bool {
+        let mut rows = shown.filter(|&i| i < queue.tracks.len() && Some(i) != queue.index).peekable();
+        rows.peek().is_some() && rows.all(|i| self.picked(i))
+    }
+
+    /// Pick every row of `shown` (the rows on the queue screen) but the song playing,
+    /// or none when they all are already.
+    pub fn toggle_all(&mut self, queue: &Queue, shown: std::ops::Range<usize>) {
+        let all = self.all(queue, shown.clone());
+        self.rows.clear();
+        if !all {
+            for i in shown {
+                self.toggle(queue, i);
+            }
+        }
+    }
+
+    /// Let go of the picks whose rows no longer hold their songs, and of a song that
+    /// has started playing.
+    pub fn retain(&mut self, queue: &Queue) {
+        self.rows.retain(|&i, id| Some(i) != queue.index && queue.tracks.get(i).is_some_and(|t| t.id == *id));
+    }
+}
+
 /// How many songs before and after the current one a saved session keeps: liked-songs
 /// queues can run to 1000+ songs.
 const SAVED_BEFORE: usize = 50;
@@ -292,6 +362,15 @@ impl Queue {
         true
     }
 
+    /// Move the songs at `rows` to play right after the current one, in the order they
+    /// had. False when there are none to move (the song playing isn't one).
+    pub fn play_rows_next(&mut self, rows: &[usize]) -> bool {
+        let Some(taken) = self.take(rows) else { return false };
+        let at = self.upcoming_rows().start;
+        self.tracks.splice(at..at, taken.songs.into_iter().map(|(_, t)| t));
+        true
+    }
+
     /// Slide queue row `i` one place — `dir` negative moves it up. Only what's still to
     /// come moves, and only past another song still to come: false otherwise.
     pub fn shift(&mut self, i: usize, dir: isize) -> bool {
@@ -347,7 +426,7 @@ impl Queue {
 
 #[cfg(test)]
 mod tests {
-    use super::{Queue, QueueFill, Repeat, Track, Undo};
+    use super::{Picks, Queue, QueueFill, Repeat, Track, Undo};
 
     #[test]
     fn the_repeat_button_goes_from_off_to_all_to_one_and_back() {
@@ -622,6 +701,106 @@ mod tests {
         q.index = None;
         assert!(q.shift(0, 1));
         assert_eq!(ids(&q), ["b", "a"]);
+    }
+
+    #[test]
+    fn picking_starts_empty_or_from_the_row_that_asked() {
+        let q = queue(&["a", "now", "b", "c"], 1, Repeat::Off);
+        let mut picks = Picks::default();
+        assert!(!picks.on());
+        picks.start(&q, None);
+        assert!(picks.on() && picks.rows().is_empty());
+        picks.start(&q, Some(2));
+        assert_eq!(picks.rows(), [2]);
+        assert!(picks.picked(2) && !picks.picked(3));
+        // A tap picks a row, another lets go of it.
+        picks.toggle(&q, 3);
+        picks.toggle(&q, 0);
+        assert_eq!(picks.rows(), [0, 2, 3]);
+        picks.toggle(&q, 2);
+        assert_eq!(picks.rows(), [0, 3]);
+        picks.clear();
+        assert!(!picks.on() && picks.rows().is_empty());
+    }
+
+    #[test]
+    fn the_song_playing_cannot_be_picked() {
+        let q = queue(&["a", "now", "b"], 1, Repeat::Off);
+        let mut picks = Picks::default();
+        // Asked from the row playing, or from a row that isn't there: picking, nothing picked.
+        picks.start(&q, Some(1));
+        assert!(picks.on() && picks.rows().is_empty());
+        picks.toggle(&q, 1);
+        picks.toggle(&q, 9);
+        assert!(picks.rows().is_empty());
+    }
+
+    #[test]
+    fn select_all_picks_every_row_shown_but_the_song_playing_then_none() {
+        let q = queue(&["a", "b", "now", "c", "d"], 2, Repeat::Off);
+        let mut picks = Picks::default();
+        picks.start(&q, Some(3));
+        // The queue screen shows the song playing and what follows it.
+        assert!(!picks.all(&q, 2..5));
+        picks.toggle_all(&q, 2..5);
+        assert_eq!(picks.rows(), [3, 4]);
+        assert!(picks.all(&q, 2..5));
+        picks.toggle_all(&q, 2..5);
+        assert!(picks.on() && picks.rows().is_empty());
+        // With what played before shown too, those rows are picked as well.
+        picks.toggle_all(&q, 0..5);
+        assert_eq!(picks.rows(), [0, 1, 3, 4]);
+        // Only the song playing on screen: there is nothing to pick, so nothing is "all".
+        let last = queue(&["now"], 0, Repeat::Off);
+        picks.clear();
+        picks.start(&last, None);
+        assert!(!picks.all(&last, 0..1));
+    }
+
+    #[test]
+    fn a_pick_whose_song_is_no_longer_in_its_row_is_dropped() {
+        let songs: Vec<String> = (0..40).map(|i| i.to_string()).collect();
+        let refs: Vec<&str> = songs.iter().map(String::as_str).collect();
+        let mut q = queue(&refs, 0, Repeat::Off);
+        let mut picks = Picks::default();
+        picks.start(&q, None);
+        picks.toggle_all(&q, 0..40);
+        // More songs at the end leave every pick where it was.
+        q.enqueue(track("more"));
+        picks.retain(&q);
+        assert_eq!(picks.rows().len(), 39);
+        // The next song starts: it can no longer be picked.
+        assert!(q.advance());
+        picks.retain(&q);
+        assert_eq!(picks.rows().len(), 38);
+        assert!(!picks.picked(1));
+        // Up next is shuffled: a pick stays only where the same song still is.
+        assert!(q.shuffle_upcoming());
+        picks.retain(&q);
+        assert!(picks.rows().len() < 30, "39 songs don't stay in place by chance");
+        assert!(picks.rows().iter().all(|&i| q.tracks[i].id == refs[i]));
+        // A song before the picks leaves: the rows after it hold other songs now.
+        let mut q = queue(&["now", "a", "b", "c"], 0, Repeat::Off);
+        picks.clear();
+        picks.start(&q, Some(2));
+        picks.toggle(&q, 3);
+        q.take(&[1]);
+        picks.retain(&q);
+        assert!(picks.on() && picks.rows().is_empty());
+    }
+
+    #[test]
+    fn picked_songs_move_up_to_play_next_in_their_order() {
+        let mut q = queue(&["a", "b", "now", "c", "d", "e"], 2, Repeat::Off);
+        // From after and from before the song playing, which stays the one playing.
+        assert!(q.play_rows_next(&[5, 0, 2]));
+        assert_eq!(ids(&q), ["b", "now", "a", "e", "c", "d"]);
+        assert_eq!((q.index, q.current().unwrap().id.as_str()), (Some(1), "now"));
+        assert_eq!(q.upcoming().unwrap().id, "a");
+        // Nothing but the song playing, or nothing at all: nothing moves.
+        assert!(!q.play_rows_next(&[1]));
+        assert!(!q.play_rows_next(&[]));
+        assert_eq!(ids(&q), ["b", "now", "a", "e", "c", "d"]);
     }
 
     #[test]

@@ -1119,39 +1119,101 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
 /// Current track plus everything after it. Shared by the drawer and now playing.
 pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     let rows = super::pages::Rows::new(app, ui.input(|i| i.time));
-    egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false).show(ui, |ui| {
+    // In a party only its host drives, a guest isn't offered what would be turned down.
+    let edits = !app.jam.locked();
+    if !edits {
+        app.queue_picks.clear();
+    }
+    // A pick goes when its song is no longer in its row: the queue moves by itself.
+    app.queue_picks.retain(&app.queue);
+    let picking = app.queue_picks.on();
+    let start = app.queue.index.unwrap_or(0);
+    let mut toggled = None;
+    let out = egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false).show(ui, |ui| {
         if app.queue.tracks.is_empty() {
             ui.label(egui::RichText::new("Nothing queued yet").color(theme::text_dim()));
             return;
         }
-        let start = app.queue.index.unwrap_or(0);
         if super::m3::on() {
             autoplay_row(ui, &mut app.autoplay);
         } else {
             ui.checkbox(&mut app.autoplay, egui::RichText::new("Autoplay similar songs").color(theme::text_dim())).on_hover_cursor(egui::CursorIcon::PointingHand);
             ui.add_space(6.0);
         }
-        // In a party only its host drives, a guest isn't offered what would be turned down.
-        let edits = !app.jam.locked();
-        let (queue, liked, acts, has_current) = (&app.queue.tracks, &app.liked, &mut app.actions, app.queue.index.is_some());
+        let (queue, liked, picks, acts, has_current) = (&app.queue.tracks, &app.liked, &app.queue_picks, &mut app.actions, app.queue.index.is_some());
         widgets::visible_rows_of(ui, queue.len() - start, widgets::track_row_height(), |ui, k| {
             let i = start + k;
             let t = &queue[i];
             // The first row is the current song.
             let current = k == 0 && has_current;
+            // While picking, a row is picked by a tap and keeps its own controls away.
             let o = widgets::RowOpts {
                 current,
-                queue_remove: (edits && !current).then_some(i),
-                queue_move: (edits && !current && queue.len() > 1).then(|| (i, k > 1, i + 1 < queue.len())),
+                selected: (picking && !current).then(|| picks.picked(i)),
+                queue_remove: (edits && !current && !picking).then_some(i),
+                queue_move: (edits && !current && !picking && queue.len() > 1).then(|| (i, k > 1, i + 1 < queue.len())),
                 ..rows.opts(liked, t, None, false)
             };
             let resp = widgets::track_row(ui, t, &o, acts);
             if resp.clicked() {
-                // The playing row pauses/resumes instead of doing nothing.
-                acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
+                if picking {
+                    toggled = Some(i);
+                } else {
+                    // The playing row pauses/resumes instead of doing nothing.
+                    acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
+                }
             }
         });
+        if picking {
+            // Room to scroll the last rows clear of the bar.
+            ui.add_space(super::pages::SELECTION_BAR_ROOM);
+        }
     });
+    if let Some(i) = toggled {
+        app.queue_picks.toggle(&app.queue, i);
+    }
+    if picking {
+        queue_selection_bar(app, ui.ctx(), out.inner_rect, start..app.queue.tracks.len());
+    }
+}
+
+/// While queue rows are being picked: the bar over the foot of the list with what to do
+/// with them. `shown`: the rows the list shows.
+fn queue_selection_bar(app: &mut App, ctx: &egui::Context, area: Rect, shown: std::ops::Range<usize>) {
+    use super::pages::{BarAction, BarTap};
+    let rows = app.queue_picks.rows();
+    let mut actions = Vec::new();
+    if !rows.is_empty() {
+        if app.logged_in {
+            actions.push(BarAction { glyph: icon::LIST_PLUS, name: "Add to playlist", what: 0, main: true });
+        }
+        actions.push(BarAction { glyph: icon::SKIP_FORWARD, name: "Play next", what: 1, main: false });
+        actions.push(BarAction { glyph: icon::LIST_MINUS, name: "Remove from queue", what: 2, main: false });
+    }
+    let all = app.queue_picks.all(&app.queue, shown.clone());
+    let tapped = super::pages::selection_bar_ui(ctx, "queue-selection-bar", area, 0.0, rows.len(), all, &actions);
+    let mut done = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    // What is done to the picks is done now, while their rows are the ones just drawn.
+    let act = match tapped {
+        Some(BarTap::Action(0)) => Some(Action::AddToPlaylist(rows.iter().filter_map(|&i| app.queue.tracks.get(i).cloned()).collect())),
+        Some(BarTap::Action(1)) => Some(Action::QueuePlayNext(rows)),
+        Some(BarTap::Action(_)) => Some(Action::QueueRemove(rows)),
+        Some(BarTap::All) => {
+            app.queue_picks.toggle_all(&app.queue, shown);
+            None
+        }
+        Some(BarTap::Done) => {
+            done = true;
+            None
+        }
+        None => None,
+    };
+    if done || act.is_some() {
+        app.queue_picks.clear();
+    }
+    if let Some(act) = act {
+        app.apply(act);
+    }
 }
 
 /// The queue's Autoplay setting on the Material phone: what it does, and its switch.

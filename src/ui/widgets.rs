@@ -728,7 +728,8 @@ pub fn song_menu(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, que
     if menu_action(ui, Some(icon::LIST_MUSIC), "Add to queue") {
         acts.push(Action::Enqueue(t.clone()));
     }
-    if menu_action(ui, Some(icon::LIST_MUSIC), "View queue") {
+    // A row of the queue is in it already: its menu's room goes to what follows.
+    if queue_remove.is_none() && menu_action(ui, Some(icon::LIST_MUSIC), "View queue") {
         acts.push(Action::ViewQueue);
     }
     if let Some((i, up, down)) = queue_move {
@@ -744,6 +745,12 @@ pub fn song_menu(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, que
         && menu_action(ui, Some(icon::LIST_MINUS), "Remove from queue")
     {
         acts.push(Action::QueueRemove(vec![i]));
+    }
+    // A row that can be taken out can be picked with others, for one action on them all.
+    if let Some(i) = queue_remove
+        && menu_action(ui, Some(icon::LIST_CHECKS), "Select")
+    {
+        acts.push(Action::QueueSelect(Some(i)));
     }
     if menu_action(ui, Some(icon::RADIO), "Start radio") {
         acts.push(Action::Radio(t.clone()));

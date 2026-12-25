@@ -99,6 +99,13 @@ impl App {
                     self.offer_undo("Cleared up next", taken);
                 }
             }
+            Action::QueueSelect(first) => self.queue_picks.start(&self.queue, first),
+            Action::QueuePlayNext(rows) => {
+                if self.queue.play_rows_next(&rows) {
+                    self.toast("Playing next");
+                    self.prefetch_next();
+                }
+            }
             Action::QueueUndo => {
                 // Its message goes with it, whether or not the queue still takes the songs.
                 self.toast = None;

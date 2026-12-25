@@ -141,6 +141,10 @@ pub enum Action {
     QueueClear,
     /// Put back what was last taken out of the queue.
     QueueUndo,
+    /// Start picking queue rows, from the row whose menu asked.
+    QueueSelect(Option<usize>),
+    /// Move queue rows to play right after the current song.
+    QueuePlayNext(Vec<usize>),
     /// A queue row one place up (`dir` negative) or down.
     QueueMove(usize, isize),
     /// Open up next (the player's) or the queue drawer (the bar's).
@@ -631,6 +635,8 @@ pub struct App {
     toast: Option<(String, f64)>,
     /// What was just taken out of the queue: the toast saying so offers to put it back.
     queue_undo: Option<queue::Undo>,
+    /// Queue rows being picked for a batch action, on the queue's own screen.
+    queue_picks: queue::Picks,
     /// Seconds since the app started, as of this frame or background tick.
     clock: f64,
 
@@ -1028,6 +1034,7 @@ impl App {
             jam: Default::default(),
             toast: None,
             queue_undo: None,
+            queue_picks: Default::default(),
             clock: 0.0,
             actions: Vec::new(),
             dialog: None,
@@ -1670,6 +1677,9 @@ impl eframe::App for App {
                     sheet::dismiss(&ctx);
                 } else if self.lyric_share.is_open() {
                     self.lyric_share.back();
+                } else if self.queue_picks.on() {
+                    // Out of picking queue rows first, then out of the player.
+                    self.queue_picks.clear();
                 } else {
                     self.nav_back();
                 }
@@ -1760,6 +1770,10 @@ impl eframe::App for App {
         self.speed_sheet &= self.np_open;
         self.audio_info_sheet &= self.np_open;
         self.playon.open &= self.np_open;
+        // Picking queue rows goes with a queue on screen.
+        if !(self.queue_open || self.np_open && self.np_tab == NpTab::UpNext) {
+            self.queue_picks.clear();
+        }
         if np > 0.001 {
             let pages = theme::set_mode(&ctx, player_light);
             nowplaying::overlay(self, &ctx, now);

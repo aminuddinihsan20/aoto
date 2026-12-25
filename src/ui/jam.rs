@@ -708,6 +708,7 @@ pub fn refused(app: &App, a: &Action) -> bool {
         | Action::QueueRemove(_)
         | Action::QueueClear
         | Action::QueueUndo
+        | Action::QueuePlayNext(_)
         | Action::QueueMove(..)
         | Action::Seek(_) => true,
         _ => false,

@@ -365,6 +365,123 @@ fn selection_rows(width: f32, actions: usize) -> usize {
     if COUNT + (actions + 2) as f32 * m3::TOUCH + 8.0 <= width { 1 } else { 2 }
 }
 
+/// What a list leaves free under its last rows while its selection bar is up: the bar at
+/// its tallest (a narrow phone's two rows) and the gap it floats on.
+pub(super) const SELECTION_BAR_ROOM: f32 = 8.0 + 2.0 * m3::TOUCH + 8.0 + 12.0 + 8.0;
+
+/// One thing a selection bar does with the picks: its icon, its name, the number its
+/// caller knows it by, and whether it's the one that stands out.
+pub(super) struct BarAction<'a> {
+    pub glyph: char,
+    pub name: &'a str,
+    pub what: u8,
+    pub main: bool,
+}
+
+/// What was pressed on a selection bar.
+pub(super) enum BarTap {
+    Action(u8),
+    /// Select all, or none when all are.
+    All,
+    Done,
+}
+
+/// The bar floating over the foot of `area` while songs are being picked, `lift` above
+/// it: how many are (`picked`, `all` when that's every one), what can be done with them,
+/// select all, and done. `id` tells one list's bar from another's.
+pub(super) fn selection_bar_ui(ctx: &egui::Context, id: &str, area: Rect, lift: f32, picked: usize, all: bool, actions: &[BarAction]) -> Option<BarTap> {
+    let count = if picked == 0 { "Select songs".to_owned() } else { format!("{picked} selected") };
+    let all_name = if all { "Select none" } else { "Select all" };
+    let mut tapped = None;
+    if m3::on() {
+        // Material: a floating toolbar of icon buttons a finger can hit, the count before
+        // them; on a narrow phone the actions take a row of their own under it.
+        let m = crate::material::scheme();
+        let ends = [(icon::LIST_CHECKS, all_name, BarTap::All), (icon::X, "Done selecting", BarTap::Done)];
+        let width = (area.width() - 16.0).min(480.0);
+        let rows = selection_rows(width, actions.len());
+        let height = 8.0 + rows as f32 * m3::TOUCH + 8.0;
+        let bar = Rect::from_min_size(pos2(area.center().x - width / 2.0, area.bottom() - 12.0 - lift - height), vec2(width, height));
+        egui::Area::new(egui::Id::unique(id)).order(egui::Order::Foreground).fixed_pos(bar.min).show(ctx, |ui| {
+            ui.allocate_exact_size(bar.size(), Sense::click());
+            if crate::material::style().outlined() {
+                m3::plate(ui, bar, m3::round(crate::material::shape::CARD), m.surface_container_high, m3::Stack::Ink);
+            } else {
+                widgets::soft_shadow(ui, bar, super::m3::soft(crate::material::shape::CARD), 16.0, 0.35);
+                ui.painter().rect_filled(bar, super::m3::soft(crate::material::shape::CARD), m.surface_container_high);
+            }
+            let cy = bar.top() + 8.0 + m3::TOUCH / 2.0;
+            let action = |ui: &Ui, a: &BarAction, at: Pos2| {
+                let style = if a.main { m3::IconStyle::Tonal } else { m3::IconStyle::Standard };
+                m3::IconButton::new(a.glyph, a.name).style(style).show_at(ui, at, ui.scope_id().with(("selection", a.what))).clicked()
+            };
+            // The first row from its right end: done, select all, and (when they fit) the actions.
+            let mut x = bar.right() - 8.0 - m3::TOUCH / 2.0;
+            for (i, (glyph, name, tap)) in ends.into_iter().enumerate().rev() {
+                if m3::IconButton::new(glyph, name).show_at(ui, pos2(x, cy), ui.scope_id().with(("selection-end", i))).clicked() {
+                    tapped = Some(tap);
+                }
+                x -= m3::TOUCH;
+            }
+            if rows == 1 {
+                for a in actions.iter().rev() {
+                    if action(ui, a, pos2(x, cy)) {
+                        tapped = Some(BarTap::Action(a.what));
+                    }
+                    x -= m3::TOUCH;
+                }
+            }
+            let g = m3::galley(ui, &count, crate::material::Type::TitleSmall, m.on_surface, (x + m3::TOUCH / 2.0 - bar.left() - 20.0).max(0.0));
+            ui.painter().galley(pos2(bar.left() + 20.0, cy - g.size().y / 2.0), g, m.on_surface);
+            if rows == 2 {
+                // The actions, spread across the second row.
+                let cell = (bar.width() - 16.0) / actions.len().max(1) as f32;
+                for (i, a) in actions.iter().enumerate() {
+                    if action(ui, a, pos2(bar.left() + 8.0 + cell * (i as f32 + 0.5), cy + m3::TOUCH)) {
+                        tapped = Some(BarTap::Action(a.what));
+                    }
+                }
+            }
+        });
+        return tapped;
+    }
+    // Labelled buttons when there's room, icons with tooltips when the window is narrow.
+    let wide = area.width() > 820.0;
+    let button = |ui: &mut Ui, label: &str, glyph: char, primary: bool| {
+        if wide { pill(ui, label, Some(glyph), primary) } else { widgets::icon_button(ui, glyph, 18.0, label, false) }
+    };
+    egui::Area::new(egui::Id::unique(id))
+        .order(egui::Order::Foreground)
+        .pivot(Align2::CENTER_BOTTOM)
+        .fixed_pos(pos2(area.center().x, area.bottom() - 18.0 - lift))
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(theme::menu_fill())
+                .corner_radius(14)
+                .inner_margin(egui::Margin { left: 20, right: 10, top: 8, bottom: 8 })
+                .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) })
+                .show(ui, |ui| {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.label(RichText::new(count).font(theme::semibold(14.0)).color(theme::text()));
+                        ui.add_space(10.0);
+                        for a in actions {
+                            if button(ui, a.name, a.glyph, a.main).clicked() {
+                                tapped = Some(BarTap::Action(a.what));
+                            }
+                        }
+                        if button(ui, all_name, icon::LIST_CHECKS, false).clicked() {
+                            tapped = Some(BarTap::All);
+                        }
+                        if widgets::icon_button(ui, icon::X, 18.0, "Done selecting", false).clicked() {
+                            tapped = Some(BarTap::Done);
+                        }
+                    });
+                });
+        });
+    tapped
+}
+
 /// While selecting: a bar floating over the bottom of the page with what to do with the picks.
 fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
     if !app.selection.on(page) {
@@ -375,121 +492,36 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
     let picked: Vec<Track> = app.selection.rows.iter().filter_map(|&i| tracks.get(i).cloned()).collect();
     let all = !picked.is_empty() && picked.len() == n;
     let all_liked = !picked.is_empty() && picked.iter().all(|t| app.liked.contains(&t.id));
-    // Labelled buttons when there's room, icons with tooltips when the window is narrow.
-    let wide = area.width() > 820.0;
-    let button = |ui: &mut Ui, label: &str, glyph: char, primary: bool| {
-        if wide { pill(ui, label, Some(glyph), primary) } else { widgets::icon_button(ui, glyph, 18.0, label, false) }
-    };
-    let mut acts = Vec::new();
-    let mut toggle_all = false;
-    let mut done = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    if m3::on() {
-        // Material: a floating toolbar of icon buttons a finger can hit, the count before
-        // them; on a narrow phone the actions take a row of their own under it.
-        let m = crate::material::scheme();
-        let count = if picked.is_empty() { "Select songs".to_owned() } else { format!("{} selected", picked.len()) };
-        let mut actions: Vec<(m3::Icon, &str, u8)> = Vec::new();
-        if !picked.is_empty() {
-            actions.push((icon::LIST_PLUS.into(), "Add to playlist", 0));
-            if own {
-                actions.push((icon::LIST_MINUS.into(), "Remove from playlist", 1));
-            }
-            actions.push((icon::HEART.into(), if all_liked { "Remove like" } else { "Like" }, 2));
-            actions.push((icon::LIST_MUSIC.into(), "Add to queue", 3));
+    let mut actions = Vec::new();
+    if !picked.is_empty() {
+        actions.push(BarAction { glyph: icon::LIST_PLUS, name: "Add to playlist", what: 0, main: true });
+        if own {
+            actions.push(BarAction { glyph: icon::LIST_MINUS, name: "Remove from playlist", what: 1, main: false });
         }
-        let ends: [(m3::Icon, &str, u8); 2] = [(icon::LIST_CHECKS.into(), if all { "Select none" } else { "Select all" }, 4), (icon::X.into(), "Done selecting", 5)];
-        let width = (area.width() - 16.0).min(480.0);
-        let rows = selection_rows(width, actions.len());
-        let height = 8.0 + rows as f32 * m3::TOUCH + 8.0;
-        // Above the mini player, which floats over the page's foot while a song is loaded.
-        let lift = super::phone::page_under(app, ctx) + if app.current().is_some() { super::phone::MINI_LIFT } else { 0.0 };
-        let bar = Rect::from_min_size(pos2(area.center().x - width / 2.0, area.bottom() - 12.0 - lift - height), vec2(width, height));
-        egui::Area::new(egui::Id::unique("selection-bar")).order(egui::Order::Foreground).fixed_pos(bar.min).show(ctx, |ui| {
-            ui.allocate_exact_size(bar.size(), Sense::click());
-            if crate::material::style().outlined() {
-                m3::plate(ui, bar, m3::round(crate::material::shape::CARD), m.surface_container_high, m3::Stack::Ink);
-            } else {
-                widgets::soft_shadow(ui, bar, super::m3::soft(crate::material::shape::CARD), 16.0, 0.35);
-                ui.painter().rect_filled(bar, super::m3::soft(crate::material::shape::CARD), m.surface_container_high);
-            }
-            let cy = bar.top() + 8.0 + m3::TOUCH / 2.0;
-            let mut tapped = None;
-            // The first row from its right end: done, select all, and (when they fit) the actions.
-            let first: Vec<_> = if rows == 1 { actions.iter().chain(&ends).collect() } else { ends.iter().collect() };
-            let mut x = bar.right() - 8.0 - m3::TOUCH / 2.0;
-            for (glyph, name, what) in first.into_iter().rev() {
-                let style = if *what == 0 { m3::IconStyle::Tonal } else { m3::IconStyle::Standard };
-                if m3::IconButton::new(*glyph, name).style(style).show_at(ui, pos2(x, cy), ui.scope_id().with(("selection", *what))).clicked() {
-                    tapped = Some(*what);
-                }
-                x -= m3::TOUCH;
-            }
-            let g = m3::galley(ui, &count, crate::material::Type::TitleSmall, m.on_surface, (x + m3::TOUCH / 2.0 - bar.left() - 20.0).max(0.0));
-            ui.painter().galley(pos2(bar.left() + 20.0, cy - g.size().y / 2.0), g, m.on_surface);
-            if rows == 2 {
-                // The actions, spread across the second row.
-                let cell = (bar.width() - 16.0) / actions.len().max(1) as f32;
-                for (i, (glyph, name, what)) in actions.iter().enumerate() {
-                    let at = pos2(bar.left() + 8.0 + cell * (i as f32 + 0.5), cy + m3::TOUCH);
-                    let style = if *what == 0 { m3::IconStyle::Tonal } else { m3::IconStyle::Standard };
-                    if m3::IconButton::new(*glyph, name).style(style).show_at(ui, at, ui.scope_id().with(("selection", *what))).clicked() {
-                        tapped = Some(*what);
-                    }
-                }
-            }
-            match tapped {
-                Some(0) => acts.push(Action::AddToPlaylist(picked.clone())),
-                Some(1) => acts.push(Action::RemoveFromPlaylist(app.selection.rows.iter().copied().collect())),
-                Some(2) => acts.push(Action::LikeMany(picked.clone(), !all_liked)),
-                Some(3) => acts.extend(picked.iter().cloned().map(Action::Enqueue)),
-                Some(4) => toggle_all = true,
-                Some(5) => done = true,
-                _ => {}
-            }
-        });
-    } else {
-    egui::Area::new(egui::Id::unique("selection-bar"))
-        .order(egui::Order::Foreground)
-        .pivot(Align2::CENTER_BOTTOM)
-        .fixed_pos(pos2(area.center().x, area.bottom() - 18.0))
-        .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(theme::menu_fill())
-                .corner_radius(14)
-                .inner_margin(egui::Margin { left: 20, right: 10, top: 8, bottom: 8 })
-                .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) })
-                .show(ui, |ui| {
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let count = if picked.is_empty() { "Select songs".to_owned() } else { format!("{} selected", picked.len()) };
-                        ui.label(RichText::new(count).font(theme::semibold(14.0)).color(theme::text()));
-                        ui.add_space(10.0);
-                        if !picked.is_empty() {
-                            if button(ui, "Add to playlist", icon::LIST_PLUS, true).clicked() {
-                                acts.push(Action::AddToPlaylist(picked.clone()));
-                            }
-                            if own && button(ui, "Remove from playlist", icon::LIST_MINUS, false).clicked() {
-                                acts.push(Action::RemoveFromPlaylist(app.selection.rows.iter().copied().collect()));
-                            }
-                            if button(ui, if all_liked { "Remove like" } else { "Like" }, icon::HEART, false).clicked() {
-                                acts.push(Action::LikeMany(picked.clone(), !all_liked));
-                            }
-                            if button(ui, "Add to queue", icon::LIST_MUSIC, false).clicked() {
-                                acts.extend(picked.iter().cloned().map(Action::Enqueue));
-                            }
-                        }
-                        toggle_all = button(ui, if all { "Select none" } else { "Select all" }, icon::LIST_CHECKS, false).clicked();
-                        done |= widgets::icon_button(ui, icon::X, 18.0, "Done selecting", false).clicked();
-                    });
-                });
-        });
+        actions.push(BarAction { glyph: icon::HEART, name: if all_liked { "Remove like" } else { "Like" }, what: 2, main: false });
+        actions.push(BarAction { glyph: icon::LIST_MUSIC, name: "Add to queue", what: 3, main: false });
     }
-    if toggle_all {
-        let page = page.clone();
-        app.selection.start(&page);
-        if !all {
-            app.selection.rows = (0..n).collect();
+    // Above the Material phone's mini player, which floats over the page's foot while a
+    // song is loaded.
+    // Above the dock's nook, and above the mini player while a song is loaded.
+    let lift = if m3::on() { super::phone::page_under(app, ctx) + if app.current().is_some() { super::phone::MINI_LIFT } else { 0.0 } } else { 0.0 };
+    let tapped = selection_bar_ui(ctx, "selection-bar", area, lift, picked.len(), all, &actions);
+    let mut acts = Vec::new();
+    let mut done = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    match tapped {
+        Some(BarTap::Action(0)) => acts.push(Action::AddToPlaylist(picked.clone())),
+        Some(BarTap::Action(1)) => acts.push(Action::RemoveFromPlaylist(app.selection.rows.iter().copied().collect())),
+        Some(BarTap::Action(2)) => acts.push(Action::LikeMany(picked.clone(), !all_liked)),
+        Some(BarTap::Action(_)) => acts.extend(picked.iter().cloned().map(Action::Enqueue)),
+        Some(BarTap::All) => {
+            let page = page.clone();
+            app.selection.start(&page);
+            if !all {
+                app.selection.rows = (0..n).collect();
+            }
         }
+        Some(BarTap::Done) => done = true,
+        None => {}
     }
     if done || !acts.is_empty() {
         app.selection.clear();

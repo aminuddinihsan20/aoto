@@ -952,6 +952,9 @@ fn options_contents(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyr
     // With the queue up, what can be done to all of it. (Not for a party's guest, whose
     // changes its host would turn down.)
     if app.np_tab == NpTab::UpNext && !app.jam.locked() && !app.queue.upcoming_rows().is_empty() {
+        if widgets::menu_action(ui, Some(icon::LIST_CHECKS), "Select songs") {
+            app.actions.push(Action::QueueSelect(None));
+        }
         if widgets::menu_action(ui, Some(icon::TRASH_2), "Clear up next") {
             app.actions.push(Action::QueueClear);
         }
