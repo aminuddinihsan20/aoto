@@ -162,6 +162,7 @@ impl App {
                 self.set_liked(std::slice::from_ref(&t), false);
                 self.backend.request(Req::Dislike(t.id));
             }
+            Action::SongInfo(track) => self.show_song_info(track),
             Action::Share(target) => {
                 self.share_pending = Some(share_url(&target));
                 self.toast("Link copied");

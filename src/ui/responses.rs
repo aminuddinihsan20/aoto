@@ -327,9 +327,22 @@ impl App {
                     self.segments = Some((video_id, segments));
                 }
             }
-            Resp::BestPart { video_id, heat } => {
+            Resp::BestPart { video_id, heat, facts } => {
                 log::info!("best part: {video_id} has {}", if heat.is_some() { "a replay curve" } else { "no replay curve" });
+                // The same answer says what Song info shows of the song: its sheet needs no request.
+                if let Some(facts) = facts {
+                    self.song_info.learn(video_id.clone(), facts);
+                }
                 self.best_part.learn(video_id, heat);
+            }
+            Resp::SongInfo { video_id, known } => {
+                log::info!("song info: {video_id} {}", if known.is_some() { "answered" } else { "brought nothing" });
+                // And the other way round: the answer holds the song's replay curve too.
+                let facts = known.map(|(facts, heat)| {
+                    self.best_part.learn(video_id.clone(), heat);
+                    facts
+                });
+                self.song_info.answered(video_id, facts);
             }
             Resp::LyricsExtras { video_id, source, target, extras } => {
                 if self.shown().is_some_and(|t| t.id == video_id) {

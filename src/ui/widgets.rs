@@ -719,6 +719,26 @@ fn menu_action_star(ui: &mut Ui, liked: bool, label: &str) -> bool {
 /// `queue_remove`: its row in the queue, when it's a queue row that can be taken out.
 pub fn song_menu(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, queue_remove: Option<usize>, queue_move: Option<(usize, bool, bool)>, acts: &mut Vec<Action>) {
     menu_begin(ui);
+    if super::m3::on() {
+        // The phone's items are a finger tall, and a queue row has a dozen of them: on a
+        // short screen the menu scrolls rather than run off it.
+        let room = menu_room(ui.ctx().content_rect().height(), crate::platform::insets(ui.ctx()));
+        egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| song_menu_items(ui, t, liked, remove, queue_remove, queue_move, acts));
+    } else {
+        song_menu_items(ui, t, liked, remove, queue_remove, queue_move, acts);
+    }
+}
+
+/// The room a menu's own frame takes above and below its items.
+const MENU_FRAME: f32 = 12.0;
+
+/// How tall the items of a song's menu may be on a phone whose screen is `screen` tall:
+/// what the system's bars leave, less the menu's own frame. More than that scrolls.
+fn menu_room(screen: f32, insets: crate::platform::Insets) -> f32 {
+    screen - insets.top - insets.bottom - MENU_FRAME
+}
+
+fn song_menu_items(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, queue_remove: Option<usize>, queue_move: Option<(usize, bool, bool)>, acts: &mut Vec<Action>) {
     ui.add_space(3.0);
     song_actions(ui, t, liked, remove, true, acts);
     ui.separator();
@@ -755,6 +775,8 @@ pub fn song_menu(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, que
     if menu_action(ui, Some(icon::RADIO), "Start radio") {
         acts.push(Action::Radio(t.clone()));
     }
+    // Last: on a screen too short for the whole menu it is the one that is scrolled to.
+    song_info_item(ui, t, acts);
     ui.add_space(3.0);
 }
 
@@ -793,6 +815,13 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, 
             }
         }
         None => {}
+    }
+}
+
+/// The menu item that opens the sheet with what is known about a song (the phone's).
+pub fn song_info_item(ui: &mut Ui, t: &Track, acts: &mut Vec<Action>) {
+    if crate::platform::phone() && menu_action_drawn(ui, "Song info", |ui, at, color| super::glyphs::draw(ui, at, menu_icon(), super::glyphs::INFO, color)) {
+        acts.push(Action::SongInfo(t.clone()));
     }
 }
 
@@ -1673,6 +1702,43 @@ mod link_tests {
         let hit = link_hit(name, LinkLook::PLAIN);
         assert!(hit.height() <= 20.0, "{} points tall", hit.height());
         assert!(!LinkLook::PLAIN.underlined);
+    }
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::menu_room;
+    use crate::platform::Insets;
+    use crate::ui::m3::MENU_ITEM_H;
+
+    /// How tall the items of a queue row's menu are on the phone: so many items, the two
+    /// lines between their groups (6 points each) and the 3 points above and below.
+    fn queue_row_menu(items: f32) -> f32 {
+        items * MENU_ITEM_H + 2.0 * 6.0 + 2.0 * 3.0
+    }
+
+    /// Like and dislike, add to playlist and download, play next, add to queue, move up
+    /// and down, remove, select and radio: what the menu held before Song info.
+    const BEFORE: f32 = 11.0;
+
+    #[test]
+    fn on_a_short_phone_a_queue_rows_menu_keeps_what_it_had_in_reach_and_scrolls_to_song_info() {
+        let bars = Insets { top: 24.0, bottom: 48.0, ..Default::default() };
+        let room = menu_room(640.0, bars);
+        assert!(queue_row_menu(BEFORE) <= room, "{} in {room}", queue_row_menu(BEFORE));
+        assert!(queue_row_menu(BEFORE + 1.0) > room, "Song info, the last item, is scrolled to");
+    }
+
+    #[test]
+    fn on_a_phone_of_today_the_whole_menu_fits() {
+        let bars = Insets { top: 24.0, bottom: 48.0, ..Default::default() };
+        assert!(queue_row_menu(BEFORE + 1.0) <= menu_room(800.0, bars));
+    }
+
+    #[test]
+    fn a_menu_with_its_frame_is_never_taller_than_the_screen_between_the_bars() {
+        let bars = Insets { top: 40.0, bottom: 24.0, ..Default::default() };
+        assert_eq!(menu_room(640.0, bars) + super::MENU_FRAME, 640.0 - 40.0 - 24.0);
     }
 }
 

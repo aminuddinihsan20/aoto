@@ -990,6 +990,7 @@ fn options_contents(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyr
         app.audio_info_sheet = true;
         ui.close();
     }
+    widgets::song_info_item(ui, track, &mut app.actions);
     menu_divider(ui);
     widgets::song_actions(ui, track, liked, None, false, &mut app.actions);
     menu_divider(ui);

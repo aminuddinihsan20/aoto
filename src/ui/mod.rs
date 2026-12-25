@@ -39,6 +39,7 @@ mod sheet;
 mod settings;
 mod shell;
 mod sleep;
+mod song_info;
 mod stats;
 mod speed;
 mod storage;
@@ -157,6 +158,8 @@ pub enum Action {
     /// Like (or unlike) a selection of songs.
     LikeMany(Vec<Track>, bool),
     Dislike(Track),
+    /// Open the sheet with what is known about a song.
+    SongInfo(Track),
     Share(Target),
     AddToPlaylist(Vec<Track>),
     /// Rows (indices into the open playlist) to take out of it.
@@ -644,6 +647,8 @@ pub struct App {
     queue_undo: Option<queue::Undo>,
     /// Queue rows being picked for a batch action, on the queue's own screen.
     queue_picks: queue::Picks,
+    /// The Song info sheet, and what YouTube has said about songs this session.
+    song_info: song_info::State,
     /// Seconds since the app started, as of this frame or background tick.
     clock: f64,
 
@@ -1044,6 +1049,7 @@ impl App {
             toast: None,
             queue_undo: None,
             queue_picks: Default::default(),
+            song_info: Default::default(),
             clock: 0.0,
             actions: Vec::new(),
             dialog: None,
@@ -1146,6 +1152,7 @@ impl App {
         }
         jam::dev_hooks(&mut app);
         dialogs::dev_hooks(&mut app);
+        song_info::dev_hooks(&mut app);
         app.audio.set_normalize(app.normalize);
         app.audio.set_equalizer(&app.eq.settings());
         app.set_crossfade();
@@ -1796,6 +1803,12 @@ impl eframe::App for App {
         }
         if phone {
             downloading::sheet(self, &ctx);
+            // Over the player it is drawn in the player's mode, like the player's own sheets.
+            let pages = (np > 0.001).then(|| theme::set_mode(&ctx, player_light));
+            song_info::sheet(self, &ctx);
+            if let Some(pages) = pages {
+                theme::set_mode(&ctx, pages);
+            }
         }
         self.draw_dialog(&ctx);
         notes::card(self, &ctx);

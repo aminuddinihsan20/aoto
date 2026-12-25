@@ -59,6 +59,8 @@ pub enum Req {
     Segments { video_id: String },
     /// YouTube's "Most replayed" curve for a video, for Now Playing's Best part button.
     BestPart { video_id: String },
+    /// What YouTube says about a video (views, likes, dates, credits), for its Song info.
+    SongInfo { video_id: String },
     /// Romanization and translation for the lyric lines of one source.
     LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String, other: Option<String> },
     /// Process cover art for the background; `key` is echoed back.
@@ -133,6 +135,7 @@ impl Req {
             Req::Lyrics(_) => "Lyrics",
             Req::Segments { .. } => "SponsorBlock",
             Req::BestPart { .. } => "Best part",
+            Req::SongInfo { .. } => "Song info",
             Req::LyricsExtras { .. } => "Translation",
             Req::Art { .. } => "Art",
             Req::AppleArtist { .. } => "Apple artist",
@@ -162,7 +165,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::Art { .. } | Req::AppleArtist { .. } | Req::AppleCover { .. } | Req::ArtistSignature { .. } | Req::CheckHiResSource { .. } | Req::SyncPlaylist { .. } | Req::Prefetch { .. } | Req::Standby { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::BestPart { .. } | Req::LyricsExtras { .. })
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::Art { .. } | Req::AppleArtist { .. } | Req::AppleCover { .. } | Req::ArtistSignature { .. } | Req::CheckHiResSource { .. } | Req::SyncPlaylist { .. } | Req::Prefetch { .. } | Req::Standby { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::BestPart { .. } | Req::SongInfo { .. } | Req::LyricsExtras { .. })
     }
 }
 
@@ -308,8 +311,12 @@ pub enum Resp {
     Lyrics { video_id: String, lyrics: LyricsSet },
     Segments { video_id: String, segments: Vec<crate::sponsorblock::Segment> },
     /// A video's replay curve (`None`: YouTube charts none for it). Only an answer is
-    /// sent: a request that failed says nothing about the video.
-    BestPart { video_id: String, heat: Option<crate::best_part::Heatmap> },
+    /// sent: a request that failed says nothing about the video. The same answer holds
+    /// what Song info shows of the video, so that comes along (`None`: it held nothing).
+    BestPart { video_id: String, heat: Option<crate::best_part::Heatmap>, facts: Option<crate::song_info::Facts> },
+    /// What YouTube says about a video, with its replay curve from the same answer.
+    /// `None`: the request failed, or the answer held nothing on the video.
+    SongInfo { video_id: String, known: Option<(crate::song_info::Facts, Option<crate::best_part::Heatmap>)> },
     /// Romanization/translation for one source's lines, arriving after them.
     LyricsExtras { video_id: String, source: String, target: String, extras: crate::translate::Extras },
     Art { key: String, art: Art },
@@ -793,8 +800,16 @@ impl Backend {
                 }
                 Req::BestPart { video_id } => {
                     let answer = innertube::watch_next(&self.http(), &video_id).await?;
-                    Resp::BestPart { heat: crate::best_part::parse_heatmap(&answer), video_id }
+                    Resp::BestPart { heat: crate::best_part::parse_heatmap(&answer), facts: crate::song_info::parse(&answer, &video_id), video_id }
                 }
+                // The sheet that asked is told of a failure too: it says so in a line.
+                Req::SongInfo { video_id } => match innertube::watch_next(&self.http(), &video_id).await {
+                    Ok(answer) => Resp::SongInfo { known: crate::song_info::parse(&answer, &video_id).map(|facts| (facts, crate::best_part::parse_heatmap(&answer))), video_id },
+                    Err(e) => {
+                        log::warn!("song info: {video_id}: {e:#}");
+                        Resp::SongInfo { video_id, known: None }
+                    }
+                },
                 Req::LyricsExtras { video_id, source, lines, lang, target, other } => {
                     let key = format!("{video_id}_{source}");
                     let Some(extras) = self.translate.extras(&key, &lines, lang.as_deref(), &target, other.as_deref()).await else { return Ok(None) };

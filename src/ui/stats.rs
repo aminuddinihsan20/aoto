@@ -183,7 +183,7 @@ fn bar_height(secs: u64, most: u64, full: f32, least: f32) -> f32 {
 }
 
 /// "3 March 2026".
-fn date_text(date: Date) -> String {
+pub(super) fn date_text(date: Date) -> String {
     format!("{} {} {}", date.day, MONTHS[date.month as usize - 1], date.year)
 }
 
