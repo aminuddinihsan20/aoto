@@ -1180,11 +1180,10 @@ fn track_row_material(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action
     }
     if o.selected == Some(true) {
         // A lined look frames the picked row: its pastel wash would take the text with it in the dark.
-        if material::style().outlined() {
-            m3::row_wash(ui, wash, m.surface_container_high);
-        } else {
-            ui.painter().rect_filled(wash, super::m3::soft(shape::CARD_SMALL), m.secondary_container.gamma_multiply(0.7));
-        }
+        // It is drawn as what the row stands on is: whole, also where the list is only as
+        // wide as its rows (the queue) and would cut a capsule's ends off.
+        let fill = if material::style().outlined() { m.surface_container_high } else { m.secondary_container.gamma_multiply(0.7) };
+        m3::row_wash(ui, wash, fill);
     }
     if resp.is_pointer_button_down_on() {
         ui.painter().rect_filled(wash, super::m3::soft(shape::CARD_SMALL), m.on_surface.gamma_multiply(0.1));

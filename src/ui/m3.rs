@@ -86,18 +86,39 @@ pub fn outline(ui: &Ui, rect: Rect, radius: impl Into<CornerRadius>) {
 /// The ground under the row that is playing (or the one chosen): a tonal wash, and in a
 /// look that draws lines an outlined card, since its wash alone is too near the page.
 pub fn row_wash(ui: &Ui, rect: Rect, fill: Color32) {
-    if material::style().outlined() || material::style().capsules {
+    let g = row_ground(&material::style(), rect, ui.clip_rect(), ui.ctx().content_rect());
+    match g.through {
+        Some(clip) => {
+            // (The list's own painter can only be narrowed, so the layer's is used.)
+            let mut painter = ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(clip);
+            painter.set_opacity(ui.opacity());
+            painter.add(plate_shape(g.rect, g.radius, fill, Stack::None));
+        }
+        None => {
+            ui.painter().rect_filled(g.rect, g.radius, fill);
+        }
+    }
+}
+
+/// Where a row's ground is drawn and how round, and the clip it is drawn through when
+/// that is not the list's own.
+struct RowGround {
+    rect: Rect,
+    radius: f32,
+    through: Option<Rect>,
+}
+
+/// The ground of the row on `rect` as `style` draws it, in a list that shows `clip`.
+fn row_ground(style: &material::Style, rect: Rect, clip: Rect, screen: Rect) -> RowGround {
+    if style.outlined() || style.capsules {
         // The card reaches past the row's sides, round its cover. A list that shows
         // exactly its rows' width would cut the line's sides off (or leave the cover
         // standing out of it), so the card is drawn through the list's sides, as far as
         // the screen's; top and bottom stay the list's, so it still scrolls under a header.
-        let (frame, clip) = row_frame(rect, ui.clip_rect(), ui.ctx().content_rect());
-        // (The list's own painter can only be narrowed, so the layer's is used.)
-        let mut painter = ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(clip);
-        painter.set_opacity(ui.opacity());
-        painter.add(plate_shape(frame, round(shape::CARD_SMALL), fill, Stack::None));
+        let (frame, clip) = row_frame(rect, clip, screen);
+        RowGround { rect: frame, radius: style.round(shape::CARD_SMALL), through: Some(clip) }
     } else {
-        ui.painter().rect_filled(rect, soft(shape::CARD_SMALL), fill);
+        RowGround { rect, radius: style.soft(shape::CARD_SMALL), through: None }
     }
 }
 
@@ -1734,6 +1755,34 @@ mod tests {
         let edge = Rect::from_min_max(pos2(0.0, 200.0), pos2(412.0, 264.0));
         let (frame, _) = row_frame(edge.expand2(vec2(8.0, 0.0)), screen, screen);
         assert!(screen.contains_rect(frame));
+    }
+
+    #[test]
+    fn a_rows_ground_keeps_its_round_ends_in_a_list_as_wide_as_its_rows() {
+        use crate::material::{Look, Scheme, Style};
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(412.0, 900.0));
+        // The queue again: what a row stands on (its capsule, the wash of the song
+        // playing, the wash of a picked one) reaches 8 past the row, so past the list.
+        let row = Rect::from_min_max(pos2(16.0, 200.0), pos2(396.0, 264.0));
+        let list = Rect::from_min_max(pos2(16.0, 150.0), pos2(396.0, 700.0));
+        let wash = row.expand2(vec2(8.0, 0.0));
+        for look in Look::ALL {
+            let g = row_ground(&Style::of(look, &Scheme::DARK), wash, list, screen);
+            assert_eq!(g.rect, wash, "{look:?}");
+            match look {
+                // A plain wash stays in the list, cut where the list ends.
+                Look::Indigo => assert_eq!((g.radius, g.through), (shape::CARD_SMALL, None)),
+                // A card or a capsule is drawn whole, through the list's sides.
+                Look::Sticker | Look::Pebble => {
+                    let clip = g.through.expect("a clip of its own");
+                    assert!(clip.left() <= g.rect.left() && clip.right() >= g.rect.right(), "{look:?}: its ends are not cut off");
+                    assert_eq!((clip.top(), clip.bottom()), (list.top(), list.bottom()), "{look:?}: it still scrolls out under the list's top");
+                }
+            }
+            if look == Look::Pebble {
+                assert_eq!(g.radius, wash.height() / 2.0, "a capsule");
+            }
+        }
     }
 
     #[test]
