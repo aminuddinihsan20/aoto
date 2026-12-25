@@ -4,18 +4,20 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::{App, dev_var, notes, updatable};
+use crate::scrobble::{Listen, Tell};
 
 impl App {
     /// Tell Last.fm what's playing, and scrobble it once it has played half its length
-    /// or 4 minutes (songs under 30 s don't count). Runs every frame.
-    pub(super) fn sync_lastfm(&mut self) {
+    /// or 4 minutes (songs under 30 s don't count; see `scrobble::counts`). Runs every
+    /// frame, and while the app is away.
+    pub(super) fn sync_scrobbles(&mut self) {
         let result = self.lastfm_result.lock().unwrap().take();
         if let Some(r) = result {
             match r {
                 Ok(name) => {
                     self.toast(format!("Scrobbling to Last.fm as {name}"));
                     self.lastfm_user = Some(name);
-                    self.scrobble = None;
+                    self.lastfm_told.forget();
                 }
                 Err(e) => self.toast(format!("Last.fm sign-in failed: {e}")),
             }
@@ -27,7 +29,7 @@ impl App {
         let pos = self.audio.status.position();
         let dur = Duration::from_millis(self.audio.status.duration_ms.load(Ordering::Relaxed));
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
-        let play = crate::lastfm::Scrobble {
+        let play = Listen {
             artist: t.artists.first().map(|a| a.name.clone()).unwrap_or_default(),
             track: t.title.clone(),
             album: t.album.as_ref().map(|a| a.name.clone()),
@@ -38,15 +40,10 @@ impl App {
             return;
         }
         let http = self.backend.http();
-        if self.scrobble.is_none_or(|(g, _)| g != self.generation) {
-            self.scrobble = Some((self.generation, false));
-            let p = play.clone();
-            self.backend.spawn(async move { crate::lastfm::now_playing(&http, &p).await });
-            return;
-        }
-        if dur >= Duration::from_secs(30) && pos >= (dur / 2).min(Duration::from_secs(240)) && self.scrobble.is_some_and(|(_, done)| !done) {
-            self.scrobble = Some((self.generation, true));
-            self.backend.spawn(async move { crate::lastfm::scrobble(&http, play).await });
+        match self.lastfm_told.next(self.generation, dur, pos) {
+            Tell::NowPlaying => self.backend.spawn(async move { crate::lastfm::now_playing(&http, &play).await }),
+            Tell::Listened => self.backend.spawn(async move { crate::lastfm::scrobble(&http, play).await }),
+            Tell::Nothing => {}
         }
     }
 
@@ -66,7 +63,7 @@ impl App {
     pub(super) fn lastfm_sign_out(&mut self) {
         crate::lastfm::sign_out();
         self.lastfm_user = None;
-        self.scrobble = None;
+        self.lastfm_told.forget();
     }
 
     /// Update checks: shortly after launch, then every six hours. A downloaded update is

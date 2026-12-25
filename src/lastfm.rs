@@ -11,8 +11,9 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use md5::{Digest, Md5};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::scrobble::{Listen, Outbox};
 
 const API_KEY: &str = "f66d99b311f6d58e14be93a8a6cd8893";
 const SECRET: &str = "403541d654c21a4fcd515c9b3eb474d9";
@@ -23,17 +24,6 @@ const BATCH: usize = 50;
 /// How long to wait for the user to allow access in the browser.
 const SIGN_IN_WAIT: Duration = Duration::from_secs(300);
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Scrobble {
-    pub artist: String,
-    pub track: String,
-    pub album: Option<String>,
-    /// Seconds.
-    pub duration: Option<u32>,
-    /// Unix seconds when the song started playing.
-    pub timestamp: i64,
-}
-
 struct Session {
     name: String,
     key: String,
@@ -42,10 +32,10 @@ struct Session {
 struct State {
     session: Option<Session>,
     data_dir: PathBuf,
-    queue: Vec<Scrobble>,
+    queue: Outbox,
 }
 
-static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State { session: None, data_dir: PathBuf::new(), queue: Vec::new() }));
+static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State { session: None, data_dir: PathBuf::new(), queue: Outbox::default() }));
 /// One send at a time, so a queued scrobble never goes out twice.
 static SENDING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(Default::default);
 
@@ -56,7 +46,7 @@ pub fn init(data_dir: &Path) {
         let (name, key) = s.split_once('\n')?;
         Some(Session { name: name.to_owned(), key: key.to_owned() })
     });
-    let queue = std::fs::read(data_dir.join("lastfm_queue.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let queue = Outbox::open(data_dir.join("lastfm_queue.json"));
     *STATE.lock().unwrap() = State { session, data_dir: data_dir.to_owned(), queue };
 }
 
@@ -69,7 +59,6 @@ pub fn sign_out() {
     let mut st = STATE.lock().unwrap();
     st.session = None;
     st.queue.clear();
-    save_queue(&st);
     crate::vault::delete(VAULT, &st.data_dir);
 }
 
@@ -100,7 +89,7 @@ pub async fn sign_in(http: &reqwest::Client) -> anyhow::Result<String> {
     }
 }
 
-pub async fn now_playing(http: &reqwest::Client, s: &Scrobble) {
+pub async fn now_playing(http: &reqwest::Client, s: &Listen) {
     let Some(sk) = session_key() else { return };
     let duration = s.duration.map(|d| d.to_string());
     let mut params = vec![("artist", s.artist.as_str()), ("track", s.track.as_str())];
@@ -117,12 +106,12 @@ pub async fn now_playing(http: &reqwest::Client, s: &Scrobble) {
 }
 
 /// Scrobble `s`, along with any earlier ones still waiting.
-pub async fn scrobble(http: &reqwest::Client, s: Scrobble) {
+pub async fn scrobble(http: &reqwest::Client, s: Listen) {
     let _sending = SENDING.lock().await;
     let Some(sk) = session_key() else { return };
     STATE.lock().unwrap().queue.push(s);
     loop {
-        let batch: Vec<Scrobble> = STATE.lock().unwrap().queue.iter().take(BATCH).cloned().collect();
+        let batch = STATE.lock().unwrap().queue.first(BATCH);
         if batch.is_empty() {
             break;
         }
@@ -145,9 +134,7 @@ pub async fn scrobble(http: &reqwest::Client, s: Scrobble) {
             Ok(v) => {
                 let accepted = v["scrobbles"]["@attr"]["accepted"].as_u64().unwrap_or(0);
                 log::info!("last.fm: scrobbled {accepted} of {}", batch.len());
-                let mut st = STATE.lock().unwrap();
-                st.queue.drain(..batch.len());
-                save_queue(&st);
+                STATE.lock().unwrap().queue.done(batch.len());
             }
             // 9: the session was revoked on last.fm.
             Err(e) if code(&e) == Some(9) => {
@@ -157,8 +144,7 @@ pub async fn scrobble(http: &reqwest::Client, s: Scrobble) {
             }
             // Offline or Last.fm trouble (11, 16, 29): keep them for next time.
             Err(e) => {
-                log::warn!("last.fm: scrobble failed, keeping {} for later: {e:#}", batch.len());
-                save_queue(&STATE.lock().unwrap());
+                log::warn!("last.fm: scrobble failed, keeping {} for later: {e:#}", STATE.lock().unwrap().queue.len());
                 break;
             }
         }
@@ -167,15 +153,6 @@ pub async fn scrobble(http: &reqwest::Client, s: Scrobble) {
 
 fn session_key() -> Option<String> {
     STATE.lock().unwrap().session.as_ref().map(|s| s.key.clone())
-}
-
-fn save_queue(st: &State) {
-    let path = st.data_dir.join("lastfm_queue.json");
-    if st.queue.is_empty() {
-        let _ = std::fs::remove_file(path);
-    } else if let Ok(json) = serde_json::to_vec(&st.queue) {
-        let _ = std::fs::write(path, json);
-    }
 }
 
 /// Last.fm's error number, from an error `call` returned.

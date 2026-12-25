@@ -309,8 +309,8 @@ pub struct App {
     lastfm_user: Option<String>,
     lastfm_busy: Arc<AtomicBool>,
     lastfm_result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
-    /// The play generation Last.fm last heard about, and whether it was scrobbled.
-    scrobble: Option<(u64, bool)>,
+    /// What Last.fm has been told about the play going on.
+    lastfm_told: crate::scrobble::Told,
     /// Last session's song, restored paused: Play starts it from here.
     resume_at: Option<Duration>,
     /// That song came from another device's queue, so playing it here is a new play.
@@ -772,7 +772,7 @@ impl App {
             lastfm_user: crate::lastfm::user(),
             lastfm_busy: Default::default(),
             lastfm_result: Default::default(),
-            scrobble: None,
+            lastfm_told: Default::default(),
             resume_at: None,
             resume_counts: false,
             listened_at: 0,
@@ -1420,6 +1420,8 @@ impl App {
     #[cfg(target_os = "android")]
     pub(crate) fn background_tick(&mut self, now: f64) {
         self.pump(now);
+        // A song heard with the screen off was listened to all the same.
+        self.sync_scrobbles();
         for a in std::mem::take(&mut self.actions) {
             self.apply(a);
         }
@@ -1498,7 +1500,7 @@ impl eframe::App for App {
         self.mini.tick(ctx, now);
         self.tray_window(ctx);
         self.window_hidden = self.tray.is_some() || ctx.input(|i| i.viewport().minimized == Some(true));
-        self.sync_lastfm();
+        self.sync_scrobbles();
         self.sync_server_queue(ctx, now);
         self.tick_updates(ctx, now);
         self.tick_playlist_sync(ctx, now);

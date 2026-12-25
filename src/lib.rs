@@ -30,6 +30,7 @@ mod innertube;
 mod jsc;
 mod launcher_icon;
 mod lastfm;
+mod scrobble;
 mod local;
 mod lossless;
 mod login;
