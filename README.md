@@ -35,6 +35,9 @@
 - **Equalizer**: seven bands, presets and a bass boost, plus volume normalization and spatial audio for headphones, in three strengths.
 - **Sleep timer**: after a time, at the end of the song or of the queue, with a fade-out.
 - **Play on**: names where the sound goes and opens Android's own output switcher.
+- **Resume on Bluetooth**: music that was paused plays on when headphones, a speaker or a car connect, if you turn it on.
+- **Best part**: a button on the cover that skips to the part of a song people replay most.
+- **A queue you can tidy**: remove a song and undo it, pick several at once, and see what played before.
 - **Audio info**: the path from the file to your ears, stage by stage (track, decoder, sound, resampling, output).
 
 **Lyrics**
@@ -45,11 +48,13 @@
 - **Downloads** for offline playback, including a whole album or playlist at once, on Wi-Fi only if you like. They can be saved as the addon's **FLAC** copy with tags, cover and lyrics, downloaded playlists keep up with new songs, and a download can be removed from the menu.
 - **Music on your phone**: add folders and browse them by folder, album, artist or song, as grids of covers; find and order songs; each plays with the picture and the lyrics its file carries (a `.lrc` beside it, or its tag) (FLAC, ALAC, WAV, AIFF, AAC, MP3, OGG Vorbis), each labelled as what it really is.
 - **Listening stats**, kept on the device only.
-- **Last.fm** scrobbling, **Listen together** sessions, and **Spotify transfer** for bringing playlists over.
+- **Song info**: what is known about a song, with its dates, views and credits from YouTube.
+- **Customize Home**: show, hide and reorder Home's sections.
+- **Last.fm** and **ListenBrainz** scrobbling, **Listen together** sessions, and **Spotify transfer** for bringing playlists over.
 
 **Android**
 - A dock (the song, its progress and the destinations in one card), a player you can pull down by its cover, and icons drawn for the app.
-- Material You throughout (with an optional pure black theme), a second theme (**Sticker**: outlined pastel cards, light and dark), a choice of five app icons, a media notification, home-screen widgets (4×2, 2×2 and 4×1) and Android Auto.
+- Material You throughout (with an optional pure black theme), two more themes (**Sticker**: outlined pastel cards, light and dark; **Pebble**: everything a capsule), a choice of five app icons, a media notification, a Quick Settings tile, home-screen widgets (4×2, 2×2 and 4×1) and Android Auto.
 - **Updates**: a newer release is announced, downloads inside the app and installs over the old one without uninstalling.
 
 ## Status
@@ -70,7 +75,7 @@ The APK ends up in `android/app/build/outputs/apk/debug/`. Read `android/build.s
 
 ## Thanks
 
-Aoto is built on **BitChord** ([kushagrasinghx/BitChord](https://github.com/kushagrasinghx/BitChord)) and on its Rust rewrite, **BitChord PC Official** ([jackychan4891/BitChord-PC-Official](https://github.com/jackychan4891/BitChord-PC-Official)) and its contributors. The player, the sources it plays from, the lyrics and much of the interface come from their work. Thank you.
+Aoto is built on **BitChord** ([TeamBitChord/BitChord](https://github.com/TeamBitChord/BitChord)) and on its Rust rewrite, **BitChord PC Official** ([jackychan4891/BitChord-PC-Official](https://github.com/jackychan4891/BitChord-PC-Official)) and its contributors. The player, the sources it plays from, the lyrics and much of the interface come from their work. Thank you.
 
 ## Notes
 

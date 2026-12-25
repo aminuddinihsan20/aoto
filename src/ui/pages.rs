@@ -3587,7 +3587,7 @@ pub(super) fn settings_row(app: &mut App, ui: &mut Ui, row: Row) {
         Row::Thanks => {
             setting_row(ui, "Built on BitChord", Some("Aoto comes from BitChord and its Rust rewrite, BitChord PC Official. Thank you to both."), |ui| {
                 if pill(ui, "Open", None, false).clicked() {
-                    open_update(ui, "https://github.com/kushagrasinghx/BitChord");
+                    open_update(ui, "https://github.com/TeamBitChord/BitChord");
                 }
             });
         }
