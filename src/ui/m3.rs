@@ -1418,9 +1418,9 @@ pub fn menu_divider(ui: &mut Ui) {
 
 // ------------------------------------------------------------------ carousel
 
-/// A carousel's height, and the room between its items.
-pub const CAROUSEL_H: f32 = 132.0;
+/// The room between a carousel's items, and how tall a carousel gets at most.
 pub const CAROUSEL_GAP: f32 = 8.0;
+pub const CAROUSEL_MAX_H: f32 = 280.0;
 
 /// One item of a carousel as it is drawn: which, where from the carousel's left, how wide.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1437,6 +1437,12 @@ pub fn carousel_sizes(width: f32) -> [f32; 3] {
     let medium = (width * 0.295).round().max(small);
     let large = (width - medium - small - 2.0 * CAROUSEL_GAP).max(medium);
     [large, medium, small]
+}
+
+/// A carousel's height in a row `width` wide: its large item is square, so a cover
+/// shows whole there, heads and lettering and all. A wide page's shelf stops growing.
+pub fn carousel_height(width: f32) -> f32 {
+    carousel_sizes(width)[0].min(CAROUSEL_MAX_H)
 }
 
 /// How wide the item `places` after the leading one is. The leading item is large, the
@@ -1517,16 +1523,17 @@ pub fn carousel(ui: &mut Ui, id: &str, nudge: i32, cards: &[Card], liked: &HashS
     let left = ui.cursor().left();
     let pitch = carousel_pitch(width);
     let [large, medium, _] = carousel_sizes(width);
+    let height = carousel_height(width);
     widgets::h_scroll(ui, id, nudge, cards.len(), pitch - CAROUSEL_GAP, CAROUSEL_GAP, |ui| {
         // The shelf scrolls under its window; the items are placed in the window itself.
         let lead = (left - ui.cursor().left()) / pitch;
-        let (band, _) = ui.allocate_exact_size(vec2(1.0, CAROUSEL_H), Sense::hover());
-        let window = Rect::from_min_size(pos2(left, band.top()), vec2(width, CAROUSEL_H));
+        let (band, _) = ui.allocate_exact_size(vec2(1.0, height), Sense::hover());
+        let window = Rect::from_min_size(pos2(left, band.top()), vec2(width, height));
         let mut view = ui.new_child(egui::UiBuilder::new().max_rect(window));
         view.set_clip_rect(window.intersect(ui.clip_rect()));
         for slot in carousel_slots(width, cards.len(), lead) {
             let c = &cards[slot.index];
-            let rect = Rect::from_min_size(pos2(left + slot.x, band.top()), vec2(slot.width, CAROUSEL_H));
+            let rect = Rect::from_min_size(pos2(left + slot.x, band.top()), vec2(slot.width, height));
             let focus = ((slot.width - medium) / (large - medium).max(1.0)).clamp(0.0, 1.0);
             carousel_item(&mut view, egui::Id::unique(("carousel", id, slot.index)), rect, c, focus, liked, acts);
         }
@@ -1541,7 +1548,8 @@ fn carousel_item(ui: &mut Ui, id: egui::Id, rect: Rect, c: &Card, focus: f32, li
     widgets::paint_cover_cropped(ui, rect, &c.thumbs, CornerRadius::same(radius as u8));
     outline(ui, rect, radius);
     if focus > 0.01 {
-        scrim_bottom(ui, rect, radius, rect.top() + rect.height() * 0.35, 0.75 * focus);
+        // The shade keeps to the foot of the picture, under the label: the cover stays clear.
+        scrim_bottom(ui, rect, radius, rect.bottom() - (rect.height() * 0.65).min(96.0), 0.75 * focus);
         let ink = Color32::WHITE.gamma_multiply(focus);
         let width = rect.width() - 32.0;
         let bottom = rect.bottom() - 14.0;
@@ -1804,6 +1812,20 @@ mod tests {
         let alone = carousel_slots(380.0, 1, 0.0);
         assert_eq!(alone, [Slot { index: 0, x: 0.0, width: 380.0 }]);
         assert!(carousel_slots(380.0, 0, 0.0).is_empty());
+    }
+
+    #[test]
+    fn a_carousels_large_item_is_square_so_a_cover_shows_whole() {
+        for width in WIDTHS {
+            let large = carousel_sizes(width)[0];
+            let height = carousel_height(width);
+            if large <= CAROUSEL_MAX_H {
+                assert_eq!(height, large, "{width}: the large item is as tall as it is wide");
+            } else {
+                assert_eq!(height, CAROUSEL_MAX_H, "{width}: on a wide page the shelf stops growing");
+            }
+        }
+        assert_eq!(carousel_height(380.0), 204.0, "a phone's page");
     }
 
     #[test]
@@ -2127,11 +2149,11 @@ mod tests {
     fn a_tap_on_a_carousel_item_opens_that_card() {
         let cards = playlists(6);
         let draw = |ui: &mut Ui, acts: &mut Vec<Action>| carousel(ui, "test-carousel", 0, &cards, &HashSet::new(), acts);
-        let large = tapped(|min, width| min + vec2(carousel_sizes(width)[0] / 2.0, CAROUSEL_H / 2.0), draw);
+        let large = tapped(|min, width| min + vec2(carousel_sizes(width)[0] / 2.0, carousel_height(width) / 2.0), draw);
         assert!(matches!(large.as_slice(), [Action::Open(Target::Playlist(id))] if id == "PL0"), "the large one");
-        let medium = tapped(|min, width| min + vec2(carousel_sizes(width)[0] + CAROUSEL_GAP + 20.0, CAROUSEL_H / 2.0), draw);
+        let medium = tapped(|min, width| min + vec2(carousel_sizes(width)[0] + CAROUSEL_GAP + 20.0, carousel_height(width) / 2.0), draw);
         assert!(matches!(medium.as_slice(), [Action::Open(Target::Playlist(id))] if id == "PL1"), "the medium one");
-        let small = tapped(|min, width| min + vec2(width - 20.0, CAROUSEL_H / 2.0), draw);
+        let small = tapped(|min, width| min + vec2(width - 20.0, carousel_height(width) / 2.0), draw);
         assert!(matches!(small.as_slice(), [Action::Open(Target::Playlist(id))] if id == "PL2"), "the small one");
     }
 
