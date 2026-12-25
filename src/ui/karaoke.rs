@@ -132,6 +132,10 @@ const LINE_SYNC_DELAY: f64 = 0.05;
 /// Word groups longer than twice `blyrics-long-word-wrap-threshold` may break.
 const LONG_GROUP_CHARS: usize = 20;
 const USER_SCROLL_RESUME: f64 = 25.0;
+/// After a finger scrolled the lyrics, they follow the song again this long after it
+/// let go and they came to rest: a reader on a phone looks ahead and comes back, and
+/// has no pointer to hover the "resume" control with.
+const TOUCH_SCROLL_RESUME: f64 = 6.0;
 const DECO_ENTRY: f64 = 0.35;
 
 /// Resolved look for one frame: the extension's defaults, adjusted by the preset.
@@ -788,6 +792,32 @@ struct LineState {
     exit_t: f64,
 }
 
+/// The lyrics moving on by themselves after a finger flicked them: as far as a list on
+/// the phone would go from that speed (`crate::fling`), slowing all the way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Coast {
+    /// When the finger let go, and where the scroll was then.
+    start: f64,
+    from: f32,
+    /// How far it will go in all (points, signed) and how fast the speed dies away (s).
+    dist: f32,
+    tau: f32,
+}
+
+impl Coast {
+    /// The coast a finger letting go at `speed` (points a second down the screen) starts:
+    /// a finger moving up sends the lyrics on to later lines. `None`: too slow to be a flick.
+    fn from_release(speed: f32, now: f64, scroll_top: f32) -> Option<Coast> {
+        (speed.abs() >= crate::fling::MIN_SPEED).then(|| Coast { start: now, from: scroll_top, dist: -speed.signum() * crate::fling::distance(speed), tau: crate::fling::decay_time(speed) })
+    }
+
+    /// Where the scroll is at `now`, and whether the coast is over (within a point of its end).
+    fn at(&self, now: f64) -> (f32, bool) {
+        let gone = 1.0 - (-((now - self.start) as f32) / self.tau.max(0.001)).exp();
+        (self.from + self.dist * gone, (self.dist * (1.0 - gone)).abs() < 1.0)
+    }
+}
+
 /// The lyrics view's state between frames.
 #[derive(Default)]
 pub struct View {
@@ -805,6 +835,8 @@ pub struct View {
     user_until: f64,
     /// Reader scrolling was on last frame: when it ends, scroll back to the current line.
     was_user: bool,
+    /// The lyrics coasting on after a finger let them go.
+    coast: Option<Coast>,
     glow: Glow,
     credits_focused: bool,
     /// The frame (`cumulative_pass_nr`) the view was last drawn in; 0 once its textures
@@ -1012,6 +1044,33 @@ impl View {
             self.scroll_top = (self.scroll_top - wheel).clamp(0.0, max_scroll);
             self.user_until = f.now + USER_SCROLL_RESUME;
             self.scrolls.clear();
+            self.coast = None;
+        }
+        // A finger drags the lyrics, and they coast on when it lets go. (The lines
+        // themselves take taps, to seek; this takes the drags, under them.)
+        let drag = ui.interact(rect, ui.scope_id().with("lyr-drag"), egui::Sense::drag());
+        if drag.drag_started() {
+            self.coast = None;
+        }
+        if drag.dragged() {
+            self.scroll_top = (self.scroll_top - drag.drag_delta().y).clamp(0.0, max_scroll);
+            self.user_until = f.now + TOUCH_SCROLL_RESUME;
+            self.scrolls.clear();
+        }
+        if drag.drag_stopped() {
+            self.coast = Coast::from_release(ui.input(|i| i.pointer.velocity().y), f.now, self.scroll_top);
+            self.user_until = f.now + TOUCH_SCROLL_RESUME;
+        }
+        if let Some(coast) = self.coast {
+            let (to, over) = coast.at(f.now);
+            self.scroll_top = to.clamp(0.0, max_scroll);
+            self.user_until = f.now + TOUCH_SCROLL_RESUME;
+            self.scrolls.clear();
+            animating = true;
+            // Over, or run into the first or last line.
+            if over || to <= 0.0 || to >= max_scroll {
+                self.coast = None;
+            }
         }
         let user = f.now < self.user_until;
 
@@ -2618,6 +2677,30 @@ mod tests {
         assert!(w[0].0 < w[3].0);
         // Zero-duration words float all letters together.
         assert!(letter_waves(3, 0.0, 0.9).iter().all(|w| w.0 == 0.0 && (w.1 - 0.9).abs() < 1e-9));
+    }
+
+    #[test]
+    fn a_flick_coasts_as_far_as_a_list_on_the_phone_and_slows_all_the_way() {
+        // A finger moving up the screen (negative speed) sends the lyrics on: the scroll grows.
+        let coast = Coast::from_release(-2000.0, 10.0, 300.0).expect("a flick");
+        assert!((coast.dist - crate::fling::distance(2000.0)).abs() < 0.01 && coast.dist > 0.0);
+        assert_eq!(coast.at(10.0), (300.0, false), "it starts where the finger left it");
+        let (a, b, c) = (coast.at(10.1).0, coast.at(10.3).0, coast.at(10.6).0);
+        assert!(300.0 < a && a < b && b < c, "onward: {a} {b} {c}");
+        assert!(b - a > c - b, "and slowing");
+        let (end, over) = coast.at(20.0);
+        assert!(over && (end - (300.0 + coast.dist)).abs() < 1.0, "it ends that far on: {end}");
+        // It leaves the finger at the finger's own speed.
+        let first = (coast.at(10.001).0 - 300.0) / 0.001;
+        assert!((first - 2000.0).abs() < 60.0, "{first} points a second");
+    }
+
+    #[test]
+    fn a_finger_moving_down_coasts_back_and_a_slow_release_does_not_coast() {
+        let back = Coast::from_release(1500.0, 0.0, 800.0).unwrap();
+        assert!(back.dist < 0.0 && back.at(0.2).0 < 800.0);
+        assert_eq!(Coast::from_release(crate::fling::MIN_SPEED - 1.0, 0.0, 800.0), None);
+        assert_eq!(Coast::from_release(0.0, 0.0, 800.0), None);
     }
 
     #[test]
