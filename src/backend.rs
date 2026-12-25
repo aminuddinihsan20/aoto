@@ -1591,6 +1591,24 @@ impl Backend {
         match self.resolve_from(Source::VisionOs, video_id, opus, quality, None).await {
             Ok(s) => Ok((Source::VisionOs, s)),
             // Age-restricted or Premium-only: only signed-in web players get it.
+            // Every visitor ID was refused as a bot. A Premium account's own player is not
+            // asked that; without one, a computer has yt-dlp and the account (as before),
+            // and a phone has nothing more to try.
+            Err(e) if is_bot_check(&e) => {
+                log::warn!("{video_id}: every visitor ID was refused as a bot ({e:#})");
+                if let Some(session) = self.api.account() {
+                    if self.is_premium(&session).await {
+                        match self.resolve_from(Source::WebMusic, video_id, stream::Format::Aac, crate::quality::Quality::High, None).await {
+                            Ok(s) => return Ok((Source::WebMusic, s)),
+                            Err(e) => log::warn!("web music player failed ({e:#})"),
+                        }
+                    }
+                    if !cfg!(target_os = "android") {
+                        return Ok((Source::YtDlp, self.resolve_from(Source::YtDlp, video_id, stream::Format::Aac, crate::quality::Quality::High, None).await?));
+                    }
+                }
+                Err(anyhow::anyhow!(BOT_CHECK))
+            }
             Err(e) if needs_account(&e) => {
                 log::info!("{video_id} needs a signed-in player ({e:#})");
                 let session = self.api.account().ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
@@ -1715,7 +1733,46 @@ impl Backend {
         let vd = self.api.visitor_data(false).await?;
         match innertube::audio_stream_at(&self.http(), video_id, &vd, opus, quality).await {
             Ok(s) => Ok(s),
+            // YouTube takes the visitor for a bot. It asks that of an ID it has just handed
+            // out far sooner than of one it has known a while, so the others this install
+            // has are tried, longest known first, and then a new one (now and then: while
+            // an address is being checked, new ones are the ones refused).
+            Err(e) if is_bot_check(&e) => {
+                log::info!("visionOS player: {video_id} refused as a bot; trying the other visitor IDs");
+                let mut spares = std::collections::VecDeque::from(self.api.spare_visitors().await);
+                let mut asked_for_new = false;
+                loop {
+                    // A new one only once every one known was refused.
+                    let (other, kind) = match spares.pop_front() {
+                        Some(known) => (known, "an earlier"),
+                        None if !std::mem::replace(&mut asked_for_new, true) => match self.api.new_visitor().await {
+                            Some(new) => (new, "a new"),
+                            None => break,
+                        },
+                        None => break,
+                    };
+                    // Not all at once: a burst of refused requests is itself what a bot looks like.
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                    match innertube::audio_stream_at(&self.http(), video_id, &other, opus, quality).await {
+                        Ok(s) => {
+                            log::info!("visionOS player: {video_id} passed with {kind} visitor ID; using it from now on");
+                            self.api.prefer_visitor(&other).await;
+                            return Ok(s);
+                        }
+                        Err(again) => log::info!("visionOS player: {video_id} with {kind} visitor ID: {again:#}"),
+                    }
+                }
+                Err(e)
+            }
             Err(e) if needs_account(&e) => Err(e),
+            // The request never got an answer (a slow or dropped connection): the visitor
+            // ID is not what failed, so the same one asks again. Replacing it here would
+            // trade an ID YouTube knows for one it doesn't, for nothing.
+            Err(e) if never_answered(&e) => {
+                log::info!("visionOS player: {e:#}; asking again");
+                tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                innertube::audio_stream_at(&self.http(), video_id, &vd, opus, quality).await
+            }
             Err(e) => {
                 // A stale/flagged visitor ID is the usual cause; retry once with a fresh one.
                 log::info!("visionOS player: {e:#}; retrying with new visitor data");
@@ -2042,10 +2099,64 @@ struct ResolvedStream {
 }
 
 /// The anonymous visionOS player refused because the song needs an account:
-/// age-restricted (LOGIN_REQUIRED) or Music Premium only.
+/// age-restricted (LOGIN_REQUIRED) or Music Premium only. Not its check for bots, which
+/// says LOGIN_REQUIRED too but is about the visitor, not the song (see `is_bot_check`).
 fn needs_account(e: &anyhow::Error) -> bool {
     let msg = e.to_string();
-    msg.contains("LOGIN_REQUIRED") || msg.contains("Premium")
+    !is_bot_check(e) && (msg.contains("LOGIN_REQUIRED") || msg.contains("Premium"))
+}
+
+/// The request got no answer at all: it timed out, or the connection couldn't be made
+/// or dropped. (An answer that refuses is another matter: see `is_bot_check`.)
+fn never_answered(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<reqwest::Error>().is_some_and(|r| r.is_timeout() || r.is_connect() || (r.is_request() && r.status().is_none()))
+}
+
+/// YouTube refused the visitor, not the song: "Sign in to confirm you're not a bot". It
+/// comes and goes with the address and with how long YouTube has known the visitor ID.
+fn is_bot_check(e: &anyhow::Error) -> bool {
+    e.to_string().contains("not a bot")
+}
+
+/// What the listener is told when every visitor ID was refused. No "sign in" in it: on a
+/// phone an account without Premium gets the same stream, so signing in would not help,
+/// and the next song may well pass (so the queue moves on instead of stopping).
+pub const BOT_CHECK: &str = "YouTube refused it for now (its check for bots). It usually passes again later";
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    #[test]
+    fn a_check_for_bots_is_not_a_song_that_needs_an_account() {
+        let bot = anyhow::anyhow!("LOGIN_REQUIRED: Sign in to confirm you\u{2019}re not a bot");
+        assert!(is_bot_check(&bot));
+        assert!(!needs_account(&bot), "it is about the visitor: another visitor ID may pass");
+        let age = anyhow::anyhow!("LOGIN_REQUIRED: Sign in to confirm your age");
+        assert!(needs_account(&age) && !is_bot_check(&age));
+        let premium = anyhow::anyhow!("UNPLAYABLE: This video is only available to Music Premium members");
+        assert!(needs_account(&premium) && !is_bot_check(&premium));
+        let gone = anyhow::anyhow!("ERROR: This video is unavailable");
+        assert!(!needs_account(&gone) && !is_bot_check(&gone));
+    }
+
+    #[test]
+    fn a_request_that_got_no_answer_is_told_from_one_that_was_refused() {
+        // Nothing listens on this port: the connection can't be made.
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let unreachable = rt.block_on(async { reqwest::Client::new().get("http://127.0.0.1:9/").timeout(std::time::Duration::from_secs(5)).send().await }).unwrap_err();
+        assert!(never_answered(&anyhow::Error::from(unreachable)));
+        assert!(!never_answered(&anyhow::anyhow!("LOGIN_REQUIRED: Sign in to confirm your age")));
+        assert!(!never_answered(&anyhow::anyhow!("UNPLAYABLE: no reason given")));
+    }
+
+    #[test]
+    fn what_the_listener_is_told_does_not_send_them_to_sign_in() {
+        let told = anyhow::anyhow!(BOT_CHECK);
+        assert!(!needs_account(&told) && !is_bot_check(&told));
+        let lower = BOT_CHECK.to_ascii_lowercase();
+        assert!(!lower.contains("sign in") && !lower.contains("premium"), "the queue moves on: the next song may pass");
+    }
 }
 
 /// Keep the signed-in release feed's order, using US charts and the user's home artists.
@@ -2154,6 +2265,41 @@ mod download_stop_tests {
         let (stop, told) = tokio::sync::watch::channel(false);
         drop(stop);
         assert!(tokio::time::timeout(Duration::from_millis(50), told_to_stop(told)).await.is_err());
+    }
+
+    /// YouTube's check for bots, for real: the visitor ID in use is a brand-new one and the
+    /// spare is one YouTube has known for days (YTM_TRUSTED_VISITOR). Whatever the new one
+    /// is answered, the song must come, and if the new one was refused the spare is the
+    /// one in use afterwards.
+    /// `YTM_TRUSTED_VISITOR=… cargo test --lib live_bot_check -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_bot_check_falls_back_to_a_visitor_youtube_knows() {
+        let Ok(trusted) = std::env::var("YTM_TRUSTED_VISITOR") else { return };
+        let dir = std::env::temp_dir().join(format!("aoto-test-bot-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let new = rt.block_on(crate::ytmapi::Api::new(&dir.join("mint")).visitor_data(false)).unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let file = serde_json::json!({"version": "1.20261213.16.00", "visitor_data": new, "at": now, "visitor_at": now, "spares": [{"id": trusted, "at": now - 3 * 24 * 3600}]});
+        std::fs::write(dir.join("ytmapi.json"), serde_json::to_vec(&file).unwrap()).unwrap();
+        let (audio_tx, _audio_rx) = crossbeam_channel::unbounded();
+        let audio = crate::audio::spawn(0.0, false, None, audio_tx, || {});
+        let (resp_tx, _resp_rx) = crossbeam_channel::unbounded();
+        let backend = Backend::new(dir.clone(), resp_tx, audio, Arc::new(|| {})).unwrap();
+        let alone = rt.block_on(innertube::audio_stream_at(&backend.http(), "zuO2fClon98", &new, true, crate::quality::Quality::High));
+        println!("the new visitor ID alone: {}", alone.as_ref().map(|s| format!("ok, {} bytes", s.size)).unwrap_or_else(|e| format!("{e:#}")));
+        let got = rt.block_on(backend.visionos_stream("zuO2fClon98", true, crate::quality::Quality::High));
+        println!("through the backend: {}", got.as_ref().map(|s| format!("ok, {} bytes", s.size)).unwrap_or_else(|e| format!("{e:#}")));
+        let in_use = rt.block_on(backend.api.visitor_data(false)).unwrap();
+        println!("in use afterwards: {}", if in_use == trusted { "the one YouTube knows" } else { "the new one" });
+        assert!(got.is_ok(), "the song comes whichever visitor ID it takes");
+        if alone.is_err() {
+            assert_eq!(in_use, trusted, "the one that passed is the one in use from now on");
+            assert_eq!(rt.block_on(backend.api.spare_visitors()), [new], "and the refused one waits as a spare");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A real addon, end to end through the backend's own download: the addon's FLAC copy is

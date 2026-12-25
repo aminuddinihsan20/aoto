@@ -5,6 +5,10 @@
 //! them; the web clients' streams need a PO token or get cut off after 1 MiB, so this
 //! is the path for everyone except signed-in Premium accounts (see `webmusic.rs`).
 //! Mirrors yt-dlp's `visionos` client definition; update together if YouTube changes it.
+//!
+//! What it does not escape is YouTube's check for bots ("Sign in to confirm you're not a
+//! bot"), which is about the visitor ID and the address, not the client: see
+//! `Backend::visionos_stream` and `ytmapi::Web` for how the visitor ID is kept and others tried.
 
 use serde_json::{Value, json};
 

@@ -20,12 +20,102 @@ const REFRESH: Duration = Duration::from_secs(24 * 3600);
 const CONSENT: &str = "SOCS=CAISAiAD";
 
 /// Client version and visitor ID read from music.youtube.com, cached on disk.
+///
+/// The version is read again every day. The visitor ID is kept: YouTube asks an ID it
+/// has only just handed out to "sign in to confirm you're not a bot" far more readily
+/// than one it has seen for days (measured Dec 2026: from one address at one moment, a
+/// three-day-old ID got every song asked for and each of a dozen new ones was refused
+/// nearly all). So an ID is replaced only when it is refused, or very old, and the ones
+/// before it are kept as spares, to be tried when the one in use is refused.
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 struct Web {
     version: String,
     visitor_data: String,
-    /// Unix seconds when read.
+    /// Unix seconds when the page was last read: the version's age.
     at: u64,
+    /// When the visitor ID in use was handed out. 0 in a file from before it was kept: `at`.
+    #[serde(default)]
+    visitor_at: u64,
+    /// Other visitor IDs this install was handed, oldest first.
+    #[serde(default)]
+    spares: Vec<Visitor>,
+}
+
+/// A visitor ID and when it was handed out (unix seconds).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Visitor {
+    id: String,
+    at: u64,
+}
+
+/// How long a visitor ID is kept: about what a browser keeps the cookie for.
+const VISITOR_KEPT: u64 = 150 * 24 * 3600;
+/// How many spare IDs are kept, and tried when the one in use is refused.
+const SPARES: usize = 2;
+/// A new ID to try in place of refused ones is asked for no more often than this: while
+/// an address is being checked for bots, new IDs are the ones refused.
+const NEW_VISITOR_EVERY: u64 = 10 * 60;
+
+impl Web {
+    /// When the ID in use was handed out.
+    fn visitor_since(&self) -> u64 {
+        if self.visitor_at == 0 { self.at } else { self.visitor_at }
+    }
+
+    /// This, after the page was read again as `page` at `now`: its version, and its
+    /// visitor ID only when a new one is wanted (`replace`: the one in use was refused)
+    /// or there is none to keep. A replaced ID becomes a spare, unless `forget` (each ID
+    /// belongs to an address that is gone: Tor).
+    fn renewed(&self, page: Web, replace: bool, forget: bool, now: u64) -> Web {
+        let keep = !replace && !forget && !self.visitor_data.is_empty() && now.saturating_sub(self.visitor_since()) < VISITOR_KEPT;
+        let mut new = Web { version: page.version, at: now, ..self.clone() };
+        if keep {
+            new.visitor_at = self.visitor_since();
+        } else if !page.visitor_data.is_empty() {
+            let old = Visitor { id: self.visitor_data.clone(), at: self.visitor_since() };
+            new.visitor_data = page.visitor_data;
+            new.visitor_at = now;
+            new.spares = if forget { Vec::new() } else { spared(old, &self.spares, &new.visitor_data, now) };
+        }
+        new
+    }
+
+    /// The spare `id` becomes the one in use, and the one in use a spare. False: no such spare.
+    fn promote(&mut self, id: &str, now: u64) -> bool {
+        let Some(i) = self.spares.iter().position(|v| v.id == id) else { return false };
+        let chosen = self.spares.remove(i);
+        let old = Visitor { id: std::mem::replace(&mut self.visitor_data, chosen.id), at: self.visitor_since() };
+        self.visitor_at = chosen.at;
+        self.spares = spared(old, &self.spares, &self.visitor_data, now);
+        true
+    }
+
+    /// A newly handed out ID is kept as a spare (not put in use: it has yet to get a song).
+    fn spare(&mut self, id: String, now: u64) {
+        self.spares = spared(Visitor { id, at: now }, &self.spares, &self.visitor_data, now);
+    }
+}
+
+/// `added` joins `rest` as the spares, oldest first (the order they are tried in: the
+/// longer YouTube has known an ID, the likelier it passes). No empty ID, none twice, not
+/// `in_use`, none kept too long. With more than `SPARES`, the youngest of `rest` go: the
+/// oldest stay, and the one just added gets its turn.
+fn spared(added: Visitor, rest: &[Visitor], in_use: &str, now: u64) -> Vec<Visitor> {
+    let fit = |v: &Visitor| !v.id.is_empty() && v.id != in_use && now.saturating_sub(v.at) < VISITOR_KEPT;
+    let mut out: Vec<Visitor> = Vec::new();
+    for v in rest.iter().filter(|v| fit(v) && v.id != added.id) {
+        if !out.iter().any(|o| o.id == v.id) {
+            out.push(v.clone());
+        }
+    }
+    out.sort_by_key(|v| v.at);
+    if fit(&added) {
+        out.truncate(SPARES - 1);
+        out.push(added);
+        out.sort_by_key(|v| v.at);
+    }
+    out.truncate(SPARES);
+    out
 }
 
 pub struct Api {
@@ -54,6 +144,8 @@ pub struct Api {
     refusals: std::sync::atomic::AtomicU64,
     /// When the session cookies were last rotated (unix ms).
     rotated_at: std::sync::atomic::AtomicU64,
+    /// When a new visitor ID was last asked for to try in place of refused ones (unix seconds).
+    visitor_asked_at: std::sync::atomic::AtomicU64,
 }
 
 /// music.youtube.com's "not available in your area" page, served to addresses in a
@@ -86,6 +178,7 @@ impl Api {
             paused_until: Default::default(),
             refusals: Default::default(),
             rotated_at: Default::default(),
+            visitor_asked_at: Default::default(),
         }
     }
 
@@ -231,7 +324,13 @@ impl Api {
             let mut switched = false;
             loop {
                 match self.read_web().await {
-                    Ok(w) => {
+                    Ok(page) => {
+                        // The version is the page's; the visitor ID stays unless it was
+                        // refused, or may be another address's (a proxy, not yet checked).
+                        let w = match slot.as_ref() {
+                            Some(old) => old.renewed(page, fresh || unchecked, crate::proxy::can_switch_exit(), now),
+                            None => Web { visitor_at: now, ..page },
+                        };
                         let _ = std::fs::write(&self.file, serde_json::to_vec(&w).unwrap_or_default());
                         *slot = Some(w);
                         self.unavailable.store(false, Relaxed);
@@ -283,7 +382,42 @@ impl Api {
             .unwrap_or(FALLBACK_VERSION)
             .to_owned();
         log::info!("music.youtube.com client {version}");
-        Ok(Web { version, visitor_data, at: now_secs() })
+        Ok(Web { version, visitor_data, at: now_secs(), ..Default::default() })
+    }
+
+    /// The other visitor IDs this install has, to try when the one in use is refused.
+    pub async fn spare_visitors(&self) -> Vec<String> {
+        self.web.lock().await.as_ref().map(|w| w.spares.iter().map(|v| v.id.clone()).collect()).unwrap_or_default()
+    }
+
+    /// A spare ID got what the one in use was refused: it is the one in use from now on.
+    pub async fn prefer_visitor(&self, id: &str) {
+        let mut slot = self.web.lock().await;
+        if let Some(w) = slot.as_mut()
+            && w.promote(id, now_secs())
+        {
+            let _ = std::fs::write(&self.file, serde_json::to_vec(w).unwrap_or_default());
+        }
+    }
+
+    /// A new visitor ID to try where every one known was refused, kept as a spare. `None`
+    /// when one was asked for a short while ago (see `NEW_VISITOR_EVERY`), or the page
+    /// can't be read.
+    pub async fn new_visitor(&self) -> Option<String> {
+        let now = now_secs();
+        if now.saturating_sub(self.visitor_asked_at.load(Relaxed)) < NEW_VISITOR_EVERY {
+            return None;
+        }
+        self.visitor_asked_at.store(now, Relaxed);
+        let page = self.read_web().await.inspect_err(|e| log::warn!("couldn't read music.youtube.com for a new visitor ID: {e:#}")).ok()?;
+        let mut slot = self.web.lock().await;
+        let w = slot.as_mut()?;
+        if page.visitor_data.is_empty() || page.visitor_data == w.visitor_data {
+            return None;
+        }
+        w.spare(page.visitor_data.clone(), now);
+        let _ = std::fs::write(&self.file, serde_json::to_vec(w).unwrap_or_default());
+        Some(page.visitor_data)
     }
 
     /// An anonymous visitor ID (the visionOS player needs one too).
@@ -634,6 +768,99 @@ pub(crate) fn utc_offset_minutes() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DAY: u64 = 24 * 3600;
+
+    fn web(id: &str, made: u64) -> Web {
+        Web { version: "1.0".into(), visitor_data: id.into(), at: made, visitor_at: made, spares: Vec::new() }
+    }
+
+    fn page(id: &str) -> Web {
+        Web { version: "2.0".into(), visitor_data: id.into(), ..Default::default() }
+    }
+
+    fn ids(w: &Web) -> Vec<&str> {
+        w.spares.iter().map(|v| v.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_days_refresh_takes_the_new_version_and_keeps_the_visitor() {
+        let now = 10 * DAY;
+        let w = web("old", now - DAY - 1).renewed(page("new"), false, false, now);
+        assert_eq!((w.version.as_str(), w.at), ("2.0", now), "the version is the page's");
+        assert_eq!((w.visitor_data.as_str(), w.visitor_at), ("old", now - DAY - 1), "the visitor is the one YouTube knows");
+        assert!(w.spares.is_empty(), "and the page's own is not kept");
+    }
+
+    #[test]
+    fn a_refused_visitor_is_replaced_and_kept_as_a_spare() {
+        let now = 10 * DAY;
+        let w = web("old", now - 3 * DAY).renewed(page("new"), true, false, now);
+        assert_eq!((w.visitor_data.as_str(), w.visitor_at), ("new", now));
+        assert_eq!(w.spares, [Visitor { id: "old".into(), at: now - 3 * DAY }]);
+    }
+
+    #[test]
+    fn a_file_from_before_dates_its_visitor_by_when_it_was_read() {
+        let old: Web = serde_json::from_str(r#"{"version":"1.0","visitor_data":"old","at":777}"#).unwrap();
+        assert_eq!(old.visitor_since(), 777);
+        let w = old.renewed(page("new"), false, false, 777 + DAY + 5);
+        assert_eq!((w.visitor_data.as_str(), w.visitor_at), ("old", 777));
+    }
+
+    #[test]
+    fn a_very_old_visitor_or_none_at_all_takes_the_pages() {
+        let now = 400 * DAY;
+        let aged = web("old", now - VISITOR_KEPT - 1).renewed(page("new"), false, false, now);
+        assert_eq!(aged.visitor_data, "new");
+        assert!(aged.spares.is_empty(), "one kept too long is not a spare either");
+        let none = web("", now - DAY).renewed(page("new"), false, false, now);
+        assert_eq!((none.visitor_data.as_str(), none.visitor_at), ("new", now));
+        assert!(none.spares.is_empty());
+        // A page that gave no visitor leaves the one there is.
+        assert_eq!(web("old", now - DAY).renewed(page(""), true, false, now).visitor_data, "old");
+    }
+
+    #[test]
+    fn through_tor_every_address_gets_its_own_visitor_and_no_spares() {
+        let now = 10 * DAY;
+        let mut before = web("old", now - 600);
+        before.spares = vec![Visitor { id: "older".into(), at: now - DAY }];
+        let w = before.renewed(page("new"), false, true, now);
+        assert_eq!(w.visitor_data, "new");
+        assert!(w.spares.is_empty());
+    }
+
+    #[test]
+    fn a_spare_that_passes_becomes_the_one_in_use() {
+        let now = 10 * DAY;
+        let mut w = web("flagged", now - DAY);
+        w.spares = vec![Visitor { id: "trusted".into(), at: now - 9 * DAY }];
+        assert!(w.promote("trusted", now));
+        assert_eq!((w.visitor_data.as_str(), w.visitor_at), ("trusted", now - 9 * DAY));
+        assert_eq!(w.spares, [Visitor { id: "flagged".into(), at: now - DAY }]);
+        assert!(!w.promote("unknown", now), "only a spare can be promoted");
+        assert_eq!(w.visitor_data, "trusted");
+    }
+
+    #[test]
+    fn spares_are_tried_oldest_first_and_the_oldest_is_never_the_one_dropped() {
+        let now = 100 * DAY;
+        let mut w = web("in use", now - 5 * DAY);
+        w.spare("a".into(), now - 50 * DAY);
+        w.spare("b".into(), now - 2 * DAY);
+        assert_eq!(ids(&w), ["a", "b"], "oldest first");
+        // A new one takes the place of the youngest: the long-known one stays.
+        w.spare("c".into(), now);
+        assert_eq!(ids(&w), ["a", "c"]);
+        // Never twice, never the one in use, never an empty one.
+        w.spare("a".into(), now);
+        w.spare("in use".into(), now);
+        w.spare(String::new(), now);
+        assert_eq!(ids(&w).len(), 2);
+        assert!(!ids(&w).contains(&"in use") && !ids(&w).contains(&""));
+        assert!(ids(&w).contains(&"c"));
+    }
 
     #[test]
     fn stray_refusals_dont_pause_everything() {

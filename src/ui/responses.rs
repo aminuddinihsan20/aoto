@@ -626,11 +626,7 @@ impl App {
                 self.release_mix();
             }
             let title = self.current().map(|t| t.title.clone()).unwrap_or_default();
-            let reason = if msg.contains("age-restricted") || msg.contains("confirm your age") {
-                "it's age-restricted".to_owned()
-            } else {
-                msg
-            };
+            let reason = refusal_in_words(msg);
             let has_next = !self.queue.at_end() && self.queue.index.is_some();
             // Skipping can't help when the account is the problem: the rest of
             // an album like this needs it too. Stop on the song instead.
@@ -720,6 +716,19 @@ const MAX_SKIPS: u32 = 3;
 /// When a song failed because of the account (Premium-only, or needs signing in),
 /// the message to show instead of skipping: the rest of an album like that fails the
 /// same way.
+/// Why a song didn't play, as the listener is told. YouTube's check for bots says "sign
+/// in", but it is the visitor it doubts, not the song: said as that, so the queue moves
+/// on to a song that may pass instead of stopping to ask for a sign-in.
+fn refusal_in_words(msg: String) -> String {
+    if msg.contains("age-restricted") || msg.contains("confirm your age") {
+        "it's age-restricted".to_owned()
+    } else if msg.contains("not a bot") {
+        crate::backend::BOT_CHECK.to_owned()
+    } else {
+        msg
+    }
+}
+
 fn account_block(msg: &str, logged_in: bool) -> Option<&'static str> {
     let m = msg.to_ascii_lowercase();
     if m.contains("premium") {
@@ -785,5 +794,14 @@ mod account_block_tests {
         assert!(account_block("sign in to play this song", true).is_none());
         assert!(account_block("This video is only available to Music Premium members", true).is_some());
         assert!(account_block("decode: end of stream", false).is_none());
+    }
+
+    #[test]
+    fn a_check_for_bots_skips_to_the_next_song_instead_of_asking_for_a_sign_in() {
+        let said = super::refusal_in_words("LOGIN_REQUIRED: Sign in to confirm you\u{2019}re not a bot".to_owned());
+        assert_eq!(said, crate::backend::BOT_CHECK);
+        assert!(account_block(&said, false).is_none() && account_block(&said, true).is_none());
+        assert_eq!(super::refusal_in_words("LOGIN_REQUIRED: Sign in to confirm your age".to_owned()), "it's age-restricted");
+        assert_eq!(super::refusal_in_words("decode: end of stream".to_owned()), "decode: end of stream");
     }
 }
