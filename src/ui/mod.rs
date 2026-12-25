@@ -524,6 +524,8 @@ pub struct App {
     /// supplied it, with the generation it belongs to.
     audio_info: Option<(u64, crate::hires::Info)>,
     show_nerd_stats: bool,
+    /// The queue shows the songs played before the current one above it (Settings › Appearance).
+    show_queue_history: bool,
     /// Now Playing offers a button that skips to the song's best part (Settings › Appearance).
     show_best_part: bool,
     best_part: best_part::State,
@@ -966,6 +968,7 @@ impl App {
             sync_checked: None,
             audio_info: None,
             show_nerd_stats,
+            show_queue_history: get("show_queue_history").is_some_and(|v| v == "1"),
             show_best_part: get("show_best_part").is_none_or(|v| v == "1"),
             best_part: Default::default(),
             stream_stats: None,
@@ -1982,6 +1985,7 @@ impl eframe::App for App {
         storage.set_string("quality_wifi", self.quality.wifi.code().to_owned());
         storage.set_string("quality_mobile", self.quality.mobile.code().to_owned());
         storage.set_string("show_nerd_stats", b(self.show_nerd_stats));
+        storage.set_string("show_queue_history", b(self.show_queue_history));
         storage.set_string("show_best_part", b(self.show_best_part));
         storage.set_string("disable_direct_stream", b(self.disable_direct_stream));
         storage.set_string("sponsorblock", b(self.sponsorblock));

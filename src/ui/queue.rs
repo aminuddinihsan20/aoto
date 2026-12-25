@@ -178,6 +178,10 @@ impl Picks {
     }
 }
 
+/// How many of the songs before the current one the queue screen shows above it, when
+/// the listener asks to see what played before.
+pub const HISTORY_SHOWN: usize = 25;
+
 /// How many songs before and after the current one a saved session keeps: liked-songs
 /// queues can run to 1000+ songs.
 const SAVED_BEFORE: usize = 50;
@@ -322,6 +326,14 @@ impl Queue {
         self.tracks = kept;
         self.index = index;
         Some(Taken { songs, left: self.tracks.iter().map(|t| t.id.clone()).collect(), index })
+    }
+
+    /// The rows the queue screen shows: the song playing and what follows it, and with
+    /// `history` the songs before it too, the nearest `HISTORY_SHOWN` of them.
+    pub fn shown_rows(&self, history: bool) -> std::ops::Range<usize> {
+        let current = self.index.unwrap_or(0).min(self.tracks.len());
+        let first = if history { current.saturating_sub(HISTORY_SHOWN) } else { current };
+        first..self.tracks.len()
     }
 
     /// The rows after the song playing: what clearing up next takes out.
@@ -801,6 +813,36 @@ mod tests {
         assert!(!q.play_rows_next(&[1]));
         assert!(!q.play_rows_next(&[]));
         assert_eq!(ids(&q), ["b", "now", "a", "e", "c", "d"]);
+    }
+
+    #[test]
+    fn the_queue_screen_shows_what_played_before_only_when_asked() {
+        let mut q = queue(&["a", "b", "now", "c"], 2, Repeat::Off);
+        assert_eq!(q.shown_rows(false), 2..4);
+        assert_eq!(q.shown_rows(true), 0..4);
+        // The song that ends joins them; going back takes one away again.
+        assert!(q.advance());
+        assert_eq!(q.shown_rows(true), 0..4);
+        assert_eq!(q.shown_rows(false), 3..4);
+        assert!(q.back() && q.back());
+        assert_eq!((q.shown_rows(true), q.shown_rows(false)), (0..4, 1..4));
+        // At the first song, and with nothing queued, there is nothing before.
+        assert_eq!(queue(&["now", "a"], 0, Repeat::Off).shown_rows(true), 0..2);
+        assert!(Queue::new(Repeat::Off).shown_rows(true).is_empty());
+    }
+
+    #[test]
+    fn no_more_than_the_last_25_songs_played_are_shown() {
+        let songs: Vec<String> = (0..60).map(|i| i.to_string()).collect();
+        let refs: Vec<&str> = songs.iter().map(String::as_str).collect();
+        let q = queue(&refs, 40, Repeat::Off);
+        assert_eq!(q.shown_rows(true), 15..60);
+        // They stay in the queue all the same: Back still reaches them, and the saved
+        // session keeps its own number of them.
+        assert_eq!(q.tracks.len(), 60);
+        assert_eq!(q.saved().unwrap().1, 40);
+        assert_eq!(queue(&refs, 25, Repeat::Off).shown_rows(true), 0..60);
+        assert_eq!(queue(&refs, 26, Repeat::Off).shown_rows(true), 1..60);
     }
 
     #[test]

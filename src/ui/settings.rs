@@ -142,6 +142,7 @@ pub enum Row {
     AnimatedArtwork,
     BestPart,
     StatsForNerds,
+    QueueHistory,
     SignatureService,
     ListeningStats,
     LastFm,
@@ -155,7 +156,7 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Row; 58] = [
+    pub const ALL: [Row; 59] = [
         Row::Account,
         Row::Channel,
         Row::ListenTogether,
@@ -204,6 +205,7 @@ impl Row {
         Row::AnimatedArtwork,
         Row::BestPart,
         Row::StatsForNerds,
+        Row::QueueHistory,
         Row::SignatureService,
         Row::ListeningStats,
         Row::LastFm,
@@ -244,7 +246,7 @@ impl Row {
             Row::LyricsSources => (C::Lyrics, "Sources"),
             Row::Look | Row::AppIcon | Row::Navigation | Row::Mode | Row::PureBlack => (C::Appearance, "Theme"),
             Row::AnimatedBackground | Row::PulseWithMusic | Row::AnimatedArtwork => (C::Appearance, "Motion"),
-            Row::BestPart | Row::StatsForNerds => (C::Appearance, "More"),
+            Row::BestPart | Row::StatsForNerds | Row::QueueHistory => (C::Appearance, "More"),
             Row::SignatureService => (C::Appearance, "Artist pages"),
             Row::ListeningStats => (C::Stats, ""),
             Row::LastFm | Row::ListenBrainz => (C::Connections, ""),
@@ -436,7 +438,7 @@ mod tests {
         assert_eq!(rows(C::Sound), [Row::Equalizer, Row::SpatialAudio, Row::SpatialStrength, Row::Normalize, Row::QualityWifi, Row::QualityMobile, Row::HiRes, Row::Lossless, Row::PreferAtmos, Row::DisableDirect, Row::PlaySongs]);
         assert_eq!(rows(C::Downloads), [Row::LosslessDownloads, Row::LyricsInFiles, Row::SyncPlaylists, Row::DownloadFolder]);
         assert_eq!(rows(C::Lyrics), [Row::Romanization, Row::Translation, Row::TranslateInto, Row::TranslateOtherwise, Row::TextSize, Row::TimingOffset, Row::WordTrim, Row::LineTrim, Row::LyricsSources]);
-        assert_eq!(rows(C::Appearance), [Row::Look, Row::AppIcon, Row::Navigation, Row::Mode, Row::PureBlack, Row::AnimatedBackground, Row::PulseWithMusic, Row::AnimatedArtwork, Row::BestPart, Row::StatsForNerds, Row::SignatureService]);
+        assert_eq!(rows(C::Appearance), [Row::Look, Row::AppIcon, Row::Navigation, Row::Mode, Row::PureBlack, Row::AnimatedBackground, Row::PulseWithMusic, Row::AnimatedArtwork, Row::BestPart, Row::StatsForNerds, Row::QueueHistory, Row::SignatureService]);
         assert_eq!(rows(C::Stats), [Row::ListeningStats]);
         assert_eq!(rows(C::Connections), [Row::LastFm, Row::ListenBrainz]);
         assert_eq!(rows(C::Transfer), [Row::TransferFromSpotify, Row::SpotifyAccount]);

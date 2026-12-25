@@ -3457,6 +3457,11 @@ pub(super) fn settings_row(app: &mut App, ui: &mut Ui, row: Row) {
                 toggle(ui, &mut app.show_nerd_stats, "Stats for nerds");
             });
         }
+        Row::QueueHistory => {
+            setting_row(ui, "Show queue history", Some("Show up to 25 previously played songs above the current one in the queue. A tap plays one again."), |ui| {
+                toggle(ui, &mut app.show_queue_history, "Show queue history");
+            });
+        }
         Row::SignatureService => {
             let shown = setting_row(ui, "Signature service", Some("A link to your own signature API. Artists get their handwritten signature, with “Signed by …” above it — beside About when Apple also letters them a wordmark; without a signature, their name is set in type."), |_| {});
             if shown || !m3::on() {
@@ -3970,6 +3975,8 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             divider(ui);
         }
         settings_row(app, ui, Row::StatsForNerds);
+        divider(ui);
+        settings_row(app, ui, Row::QueueHistory);
     });
 }
 

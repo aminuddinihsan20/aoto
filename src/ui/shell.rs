@@ -1116,7 +1116,61 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
     queue_list(app, ui, "drawer");
 }
 
-/// Current track plus everything after it. Shared by the drawer and now playing.
+/// The label over the songs played before, and how much of a song those rows show.
+const HISTORY_LABEL_H: f32 = 32.0;
+const HISTORY_OPACITY: f32 = 0.55;
+
+/// Where the queue list stood against the earlier songs shown above the current one,
+/// kept from one frame to the next: the list opens on the current song, with those a
+/// scroll up away, and stays there as they come and go above it.
+#[derive(Clone, Copy, Default)]
+struct ListPlace {
+    /// How tall the earlier songs' block was, where the list was scrolled to, and the
+    /// furthest it could be.
+    above: f32,
+    offset: f32,
+    most: f32,
+    /// The listener has scrolled up among the earlier songs: the list is theirs to
+    /// scroll until they come back down.
+    browsing: bool,
+    /// The song that was playing (a hash of its id).
+    song: u64,
+}
+
+impl ListPlace {
+    /// Less than this apart, two scroll positions are the same one.
+    const SLACK: f32 = 1.0;
+
+    /// Where to scroll the list before it is drawn with `above` points of earlier songs
+    /// over `song` playing; `None` leaves it where it is.
+    fn target(&self, above: f32, song: u64) -> Option<f32> {
+        if self.browsing {
+            // One of the earlier songs was tapped and plays: back to the song playing.
+            return (song != self.song && above < self.above - Self::SLACK).then_some(above);
+        }
+        if self.offset < self.above - Self::SLACK {
+            // A list too short to scroll past them was held short: it goes on once it
+            // has grown (and not before, or the listener couldn't scroll it up).
+            return (self.most > self.offset + Self::SLACK).then_some(above);
+        }
+        // What is on screen keeps its place while the block above it grows or shrinks.
+        ((above - self.above).abs() > Self::SLACK).then(|| (self.offset + above - self.above).max(0.0))
+    }
+
+    /// The list was drawn: sent to `target`, it stands at `offset`, of `most` it can reach.
+    fn drawn(&mut self, above: f32, song: u64, target: Option<f32>, offset: f32, most: f32) {
+        self.browsing &= target.is_none();
+        if (offset - target.unwrap_or(self.offset).clamp(0.0, most.max(0.0))).abs() > Self::SLACK {
+            // It isn't where it was put, so the listener scrolled it: among the earlier
+            // songs it is theirs; past them, or at its foot, it follows the current song.
+            self.browsing = offset < above - Self::SLACK && offset < most - Self::SLACK;
+        }
+        (self.above, self.offset, self.most, self.song) = (above, offset, most, song);
+    }
+}
+
+/// Current track plus everything after it, and above it, when the listener asked to
+/// see them, the songs played before. Shared by the drawer and now playing.
 pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     let rows = super::pages::Rows::new(app, ui.input(|i| i.time));
     // In a party only its host drives, a guest isn't offered what would be turned down.
@@ -1127,31 +1181,43 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     // A pick goes when its song is no longer in its row: the queue moves by itself.
     app.queue_picks.retain(&app.queue);
     let picking = app.queue_picks.on();
-    let start = app.queue.index.unwrap_or(0);
+    let shown = app.queue.shown_rows(app.show_queue_history);
+    let start = app.queue.index.unwrap_or(0).min(app.queue.tracks.len());
+    let past = start - shown.start;
+    let row_h = widgets::track_row_height();
+    let gap = ui.spacing().item_spacing.y;
+    // The earlier songs' block: their label and their rows, then the gap to what follows.
+    let block = HISTORY_LABEL_H + past as f32 * (row_h + gap);
+    let above = if past > 0 { block + gap } else { 0.0 };
+    let kept = ui.make_persistent_id(("queue-place", salt));
+    let mut place: ListPlace = ui.data(|d| d.get_temp(kept)).unwrap_or_default();
+    let song = egui::util::hash(app.current_id());
+    let target = place.target(above, song);
+    let mut area = egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false);
+    if let Some(to) = target {
+        area = area.vertical_scroll_offset(to);
+    }
     let mut toggled = None;
-    let out = egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false).show(ui, |ui| {
+    let out = area.show(ui, |ui| {
         if app.queue.tracks.is_empty() {
             ui.label(egui::RichText::new("Nothing queued yet").color(theme::text_dim()));
             return;
         }
-        if super::m3::on() {
-            autoplay_row(ui, &mut app.autoplay);
-        } else {
-            ui.checkbox(&mut app.autoplay, egui::RichText::new("Autoplay similar songs").color(theme::text_dim())).on_hover_cursor(egui::CursorIcon::PointingHand);
-            ui.add_space(6.0);
-        }
-        let (queue, liked, picks, acts, has_current) = (&app.queue.tracks, &app.liked, &app.queue_picks, &mut app.actions, app.queue.index.is_some());
-        widgets::visible_rows_of(ui, queue.len() - start, widgets::track_row_height(), |ui, k| {
-            let i = start + k;
+        let (queue, liked, picks, has_current) = (&app.queue.tracks, &app.liked, &app.queue_picks, app.queue.index.is_some());
+        let mut row = |ui: &mut Ui, i: usize, acts: &mut Vec<Action>| {
             let t = &queue[i];
-            // The first row is the current song.
-            let current = k == 0 && has_current;
+            let current = i == start && has_current;
+            let before = i < start;
+            if before {
+                ui.set_opacity(HISTORY_OPACITY);
+            }
             // While picking, a row is picked by a tap and keeps its own controls away.
+            // Only what's still to come can be moved.
             let o = widgets::RowOpts {
                 current,
                 selected: (picking && !current).then(|| picks.picked(i)),
                 queue_remove: (edits && !current && !picking).then_some(i),
-                queue_move: (edits && !current && !picking && queue.len() > 1).then(|| (i, k > 1, i + 1 < queue.len())),
+                queue_move: (edits && !current && !before && !picking && queue.len() > 1).then(|| (i, i > start + 1, i + 1 < queue.len())),
                 ..rows.opts(liked, t, None, false)
             };
             let resp = widgets::track_row(ui, t, &o, acts);
@@ -1159,21 +1225,47 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                 if picking {
                     toggled = Some(i);
                 } else {
-                    // The playing row pauses/resumes instead of doing nothing.
+                    // The playing row pauses/resumes instead of doing nothing; any other
+                    // plays from there, an earlier one again.
                     acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
                 }
             }
-        });
+        };
+        if past > 0 {
+            // In a space of exactly that height, whichever of its rows are on screen:
+            // the list is scrolled by it.
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), block), Sense::hover());
+            let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("before").max_rect(rect));
+            let (label, _) = ui.allocate_exact_size(vec2(rect.width(), HISTORY_LABEL_H - gap), Sense::hover());
+            let at = pos2(label.left() + 6.0, label.bottom() - 16.0);
+            if super::m3::on() {
+                super::m3::text(&ui, at, "PREVIOUSLY PLAYED", crate::material::Type::LabelMedium, crate::material::scheme().on_surface_variant, label.width() - 12.0);
+            } else {
+                text_at(&ui, at, "Previously played", theme::semibold(12.0), theme::text_dim(), label.width() - 12.0);
+            }
+            let acts = &mut app.actions;
+            widgets::visible_rows_of(&mut ui, past, row_h, |ui, k| row(ui, shown.start + k, acts));
+        }
+        if super::m3::on() {
+            autoplay_row(ui, &mut app.autoplay);
+        } else {
+            ui.checkbox(&mut app.autoplay, egui::RichText::new("Autoplay similar songs").color(theme::text_dim())).on_hover_cursor(egui::CursorIcon::PointingHand);
+            ui.add_space(6.0);
+        }
+        let acts = &mut app.actions;
+        widgets::visible_rows_of(ui, queue.len() - start, row_h, |ui, k| row(ui, start + k, acts));
         if picking {
             // Room to scroll the last rows clear of the bar.
             ui.add_space(super::pages::SELECTION_BAR_ROOM);
         }
     });
+    place.drawn(above, song, target, out.state.clamped_offset().y, out.content_size.y - out.inner_rect.height());
+    ui.data_mut(|d| d.insert_temp(kept, place));
     if let Some(i) = toggled {
         app.queue_picks.toggle(&app.queue, i);
     }
     if picking {
-        queue_selection_bar(app, ui.ctx(), out.inner_rect, start..app.queue.tracks.len());
+        queue_selection_bar(app, ui.ctx(), out.inner_rect, shown);
     }
 }
 
@@ -1352,5 +1444,103 @@ mod tests {
         assert_eq!(toast_text_width(1400.0, None), 520.0);
         // A short label still leaves a finger's width to press.
         assert_eq!(toast_action_width(10.0), super::super::m3::TOUCH);
+    }
+
+    /// The queue list over some frames: `frame` draws it with that much of earlier songs
+    /// above the song playing, the listener scrolling it by `scroll` points, and says
+    /// where it ends up.
+    struct List {
+        place: ListPlace,
+        offset: f32,
+        /// How tall everything under the earlier songs is, and the list's own height.
+        rest: f32,
+        view: f32,
+    }
+
+    impl List {
+        fn new(rest: f32) -> List {
+            List { place: ListPlace::default(), offset: 0.0, rest, view: 600.0 }
+        }
+
+        fn frame(&mut self, above: f32, song: u64, scroll: f32) -> f32 {
+            let target = self.place.target(above, song);
+            let most = (above + self.rest - self.view).max(0.0);
+            self.offset = (target.unwrap_or(self.offset) + scroll).clamp(0.0, most);
+            self.place.drawn(above, song, target, self.offset, most);
+            self.offset
+        }
+    }
+
+    #[test]
+    fn the_queue_opens_on_the_current_song_with_the_earlier_ones_above() {
+        let mut list = List::new(2000.0);
+        // Earlier songs are above (the list is first drawn, or the setting was switched
+        // on): it starts past them, where it starts without them.
+        assert_eq!(list.frame(400.0, 1, 0.0), 400.0);
+        assert_eq!(list.frame(400.0, 1, 0.0), 400.0);
+        // A song ends and joins them: the next one takes its place on screen.
+        assert_eq!(list.frame(472.0, 2, 0.0), 472.0);
+        // Scrolled down through what's coming: that keeps its place too.
+        assert_eq!(list.frame(472.0, 2, 500.0), 972.0);
+        assert_eq!(list.frame(544.0, 3, 0.0), 1044.0);
+        // Switched off again: nothing above to scroll past.
+        assert_eq!(list.frame(0.0, 3, 0.0), 500.0);
+    }
+
+    #[test]
+    fn with_no_earlier_songs_shown_the_list_is_only_the_listeners_to_scroll() {
+        let mut list = List::new(2000.0);
+        for (song, scroll) in [(1, 0.0), (1, 300.0), (2, 0.0), (3, -120.0), (4, 0.0), (4, -500.0), (5, 0.0)] {
+            let before = list.offset;
+            assert!(list.place.target(0.0, song).is_none());
+            assert_eq!(list.frame(0.0, song, scroll), (before + scroll).max(0.0));
+        }
+    }
+
+    #[test]
+    fn looking_through_the_earlier_songs_is_not_scrolled_away() {
+        let mut list = List::new(2000.0);
+        list.frame(400.0, 1, 0.0);
+        // Up among them; one more joins below, or one of them is taken out.
+        assert_eq!(list.frame(400.0, 1, -250.0), 150.0);
+        assert_eq!(list.frame(472.0, 2, 0.0), 150.0);
+        assert_eq!(list.frame(400.0, 2, 0.0), 150.0);
+        // Back down past them: the list follows the current song again.
+        assert_eq!(list.frame(400.0, 2, 300.0), 450.0);
+        assert_eq!(list.frame(472.0, 3, 0.0), 522.0);
+    }
+
+    #[test]
+    fn a_tap_on_an_earlier_song_brings_the_list_back_to_the_song_playing() {
+        let mut list = List::new(2000.0);
+        list.frame(400.0, 1, 0.0);
+        list.frame(400.0, 1, -250.0);
+        // The third of five plays now: two are left above it, and the list opens on it.
+        assert_eq!(list.frame(176.0, 7, 0.0), 176.0);
+        assert_eq!(list.frame(248.0, 8, 0.0), 248.0);
+    }
+
+    #[test]
+    fn a_list_too_short_to_scroll_reaches_the_current_song_once_it_can() {
+        // Three earlier songs and three to come fit the screen but for 100 points.
+        let mut list = List::new(450.0);
+        assert_eq!(list.frame(250.0, 1, 0.0), 100.0);
+        assert_eq!(list.frame(250.0, 1, 0.0), 100.0);
+        // Radio joins the end: the frame after, the list stands on the current song, and
+        // follows it from there.
+        list.rest = 2000.0;
+        assert_eq!(list.frame(250.0, 1, 0.0), 100.0);
+        assert_eq!(list.frame(250.0, 1, 0.0), 250.0);
+        assert_eq!(list.frame(322.0, 2, 0.0), 322.0);
+        // While it is short the listener can still scroll it up to the earlier songs,
+        // and back at its foot it follows again.
+        let mut list = List::new(450.0);
+        list.frame(250.0, 1, 0.0);
+        assert_eq!(list.frame(250.0, 1, -60.0), 40.0);
+        assert_eq!(list.frame(250.0, 1, 0.0), 40.0);
+        assert_eq!(list.frame(250.0, 1, 60.0), 100.0);
+        list.rest = 2000.0;
+        list.frame(250.0, 1, 0.0);
+        assert_eq!(list.frame(250.0, 1, 0.0), 250.0);
     }
 }
