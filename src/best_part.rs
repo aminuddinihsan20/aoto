@@ -4,8 +4,9 @@
 //!
 //! The curve's hottest moment is no use on its own: nearly every curve is hottest in its
 //! first seconds and falls from there as people drift off. What marks the best part is a
-//! bump above that falling trend, so each moment is measured against the curve around it.
-//! Lyric lines are the only grid a start is snapped to.
+//! bump above that falling trend, so each moment is measured against the curve around it,
+//! as far back as forward: a curve that only falls has no best part, however steeply it
+//! falls. Lyric lines are the only grid a start is snapped to.
 //!
 //! Everything here is plain arithmetic on what it is handed, so the thresholds are
 //! pinned by tests. A song nothing can place has no best part: there is no guess.
@@ -171,8 +172,12 @@ pub fn peak_ms(heat: &Heatmap, duration_ms: i64) -> Option<i64> {
     let wide = reach(TREND_HALF_MS, 3);
     let trend: Vec<f32> = (0..n)
         .map(|i| {
-            // The opening segment is left out: its heat is everyone pressing play.
-            let mut window = smooth[i.saturating_sub(wide).max(1)..=(i + wide).min(n - 1)].to_vec();
+            // The opening segment is left out: its heat is everyone pressing play. The
+            // window reaches as far back as forward. Cut off on one side only, as it is
+            // near either end of a song, its median is the level of the other side, and
+            // on a curve that merely falls every early moment then looks like a rise.
+            let reach = wide.min(i.saturating_sub(1)).min(n - 1 - i);
+            let mut window = smooth[(i - reach).max(1)..=(i + reach).max(1)].to_vec();
             window.sort_by(f32::total_cmp);
             window[window.len() / 2]
         })
@@ -378,6 +383,36 @@ mod tests {
     #[test]
     fn a_flat_curve_has_no_best_part() {
         assert_eq!(peak_ms(&flat(), 240_000), None);
+    }
+
+    #[test]
+    fn a_curve_that_only_falls_has_no_best_part() {
+        // Many real curves are this: people drift off, and nothing brings them back.
+        assert_eq!(peak_ms(&decaying(None), 240_000), None);
+        // Also when it holds its level for the first half minute before it slides: the
+        // end of that level is not a bump.
+        let intensity = (0..100usize).map(|i| if i == 0 { 1.0 } else { (0.65 - 0.02 * i.saturating_sub(13) as f32).max(0.1) }).collect();
+        assert_eq!(peak_ms(&Heatmap { segment_ms: SEGMENT, intensity }, 240_000), None);
+    }
+
+    #[test]
+    fn a_steep_opening_is_not_the_best_part() {
+        // The opening's heat takes several segments to drain away; further on the chorus
+        // stands a little out of a curve that is nearly level by then.
+        let intensity = (0..100)
+            .map(|i| {
+                let opening = [1.0, 0.42, 0.36, 0.30, 0.28, 0.24, 0.21, 0.20].get(i).copied();
+                opening.unwrap_or(0.19 - 0.001 * i as f32) + if (17..=22).contains(&i) { 0.07 } else { 0.0 }
+            })
+            .collect();
+        let start = peak_ms(&Heatmap { segment_ms: SEGMENT, intensity }, 240_000).expect("a best part");
+        assert!((15 * SEGMENT..=18 * SEGMENT).contains(&start), "started at {start}");
+    }
+
+    #[test]
+    fn a_bump_soon_after_the_opening_is_still_found() {
+        let start = peak_ms(&decaying(Some((12, 16))), 240_000).expect("a best part");
+        assert!((10 * SEGMENT..=13 * SEGMENT).contains(&start), "started at {start}");
     }
 
     #[test]
