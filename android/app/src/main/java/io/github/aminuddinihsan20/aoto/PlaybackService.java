@@ -32,8 +32,9 @@ import java.net.URL;
  * media notification (title, artist, artwork, previous / play-pause / next) and a media
  * session for the lock screen and headset buttons. What plays comes from the Rust app
  * (polled), and what is pressed goes back to it. The home-screen widgets (NowPlayingWidget)
- * show the same and are told from here whenever it changes. The media session itself is
- * the process's (PlayerSession), shared with a car's browser service.
+ * and the Quick Settings tile (PlaybackTile) show the same and are told from here whenever
+ * it changes. The media session itself is the process's (PlayerSession), shared with a
+ * car's browser service.
  */
 public class PlaybackService extends Service {
     private static final String CHANNEL = "playback";
@@ -172,7 +173,7 @@ public class PlaybackService extends Service {
         nativeMediaCommand(PLAY, 0);
     }
 
-    /** A button of the media session (PlayerSession), for the app. Only with the app running. */
+    /** A button of the media session (PlayerSession) or the Quick Settings tile, for the app. Only with the app running. */
     static void command(int code, long arg) {
         PlaybackService service = running;
         if (service != null && (code == PAUSE || code == TOGGLE)) {
@@ -340,6 +341,7 @@ public class PlaybackService extends Service {
         widgetPercent = WidgetLogic.percent(position, duration);
         widgetProgressAt = publishedAt;
         NowPlayingWidget.show(this, song, widgetPercent, publishedAt, cover);
+        PlaybackTile.show(title, playing);
     }
 
     /**
@@ -466,8 +468,9 @@ public class PlaybackService extends Service {
         // A car's browser service may still hold the session: it says what there is to say from here.
         PlayerSession.playerGone();
         PlayerSession.release();
-        // No player any more: the widgets' buttons would have no one to tell.
+        // No player any more: the widgets' buttons and the tile would have no one to tell.
         NowPlayingWidget.clear(this);
+        PlaybackTile.clear();
         super.onDestroy();
     }
 
