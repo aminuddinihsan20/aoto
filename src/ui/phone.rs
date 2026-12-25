@@ -535,7 +535,7 @@ fn mini_geom(rect: Rect) -> MiniGeom {
         play,
         next,
         // Inside the straight part of the bottom edge, clear of the round corners.
-        line: Rect::from_min_max(pos2(rect.left() + shape::CARD_SMALL, rect.bottom() - 4.0), pos2(rect.right() - shape::CARD_SMALL, rect.bottom() - 2.0)),
+        line: Rect::from_min_max(pos2(rect.left() + super::m3::soft(shape::CARD_SMALL), rect.bottom() - 4.0), pos2(rect.right() - super::m3::soft(shape::CARD_SMALL), rect.bottom() - 2.0)),
     }
 }
 
@@ -602,7 +602,7 @@ fn dock(app: &mut App, ui: &mut Ui, inner: Rect) {
         m3::plate(ui, g.card, radius, m.surface_container, m3::Stack::Card);
     } else {
         widgets::soft_shadow(ui, g.card, radius, 18.0, 0.35);
-        ui.painter().rect_filled(g.card, radius, m.surface_container_high);
+        ui.painter().rect_filled(g.card, radius, look.dock);
     }
     if let Some((row, bar)) = g.song {
         mini_song(app, ui, row, true);
@@ -628,7 +628,7 @@ fn dock(app: &mut App, ui: &mut Ui, inner: Rect) {
         let pill = Rect::from_center_size(cell.center(), vec2(egui::lerp(36.0..=60.0, s), 36.0));
         let pill_radius = if look.outlined() { 10.0 } else { 18.0 };
         if s > 0.0 {
-            ui.painter().rect_filled(pill, pill_radius, m.secondary_container.gamma_multiply(s));
+            ui.painter().rect_filled(pill, pill_radius, look.dock_on.gamma_multiply(s));
             if look.outlined() {
                 ui.painter().rect_stroke(pill, pill_radius, egui::Stroke::new(look.outline, look.line.gamma_multiply(s)), egui::StrokeKind::Inside);
             }
@@ -656,9 +656,9 @@ fn mini_song(app: &mut App, ui: &mut Ui, rect: Rect, bare: bool) {
     if !bare {
         // A lined look stands the bar on its second card, with no soft shadow under it.
         if !material::style().outlined() {
-            widgets::soft_shadow(ui, rect, shape::CARD_SMALL, 14.0, 0.3);
+            widgets::soft_shadow(ui, rect, super::m3::soft(shape::CARD_SMALL), 14.0, 0.3);
         }
-        super::m3::plate(ui, rect, super::m3::round(shape::CARD_SMALL), m.secondary_container, super::m3::Stack::Card);
+        super::m3::plate(ui, rect, super::m3::round(shape::CARD_SMALL), if material::style().capsules { material::style().dock } else { m.secondary_container }, super::m3::Stack::Card);
     }
 
     let open = named(ui.interact(rect, ui.scope_id().with("mini-open"), Sense::click()), "Open now playing");
@@ -666,13 +666,13 @@ fn mini_song(app: &mut App, ui: &mut Ui, rect: Rect, bare: bool) {
         app.np_open = true;
     }
     if open.is_pointer_button_down_on() {
-        ui.painter().rect_filled(rect, shape::CARD_SMALL, m.on_secondary_container.gamma_multiply(0.08));
+        ui.painter().rect_filled(rect, super::m3::soft(shape::CARD_SMALL), m.on_secondary_container.gamma_multiply(0.08));
     }
 
     // The player's cover is on its way to or from here: there is one cover, not two.
     app.mini_cover = Some(g.cover);
     if app.np_motion.open() <= 0.001 {
-        widgets::paint_cover(ui, g.cover, &track.thumbs, shape::TILE_SMALL, 1.0);
+        widgets::paint_cover(ui, g.cover, &track.thumbs, super::m3::soft(shape::TILE_SMALL), 1.0);
     }
     // In the dock the song stands on the card's own colour.
     let ink = if bare { m.on_surface } else { m.on_secondary_container };
@@ -699,7 +699,7 @@ fn mini_song(app: &mut App, ui: &mut Ui, rect: Rect, bare: bool) {
         MiniState::Paused => (glyphs::PLAY.into(), "Play"),
     };
     let on = theme::anim_bool(ui.ctx(), "mini-play-morph", playing || app.buffering, 0.2);
-    let play = m3::IconButton::new(glyph, name).style(m3::IconStyle::Filled).radius(egui::lerp(20.0..=shape::TILE_SMALL, on)).show_at(ui, g.play.center(), ui.scope_id().with(("mini", "play")));
+    let play = m3::IconButton::new(glyph, name).style(m3::IconStyle::Filled).radius(egui::lerp(20.0..=super::m3::soft(shape::TILE_SMALL), on)).show_at(ui, g.play.center(), ui.scope_id().with(("mini", "play")));
     if play.clicked() {
         app.toggle();
     }

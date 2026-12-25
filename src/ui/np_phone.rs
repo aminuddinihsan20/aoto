@@ -59,6 +59,24 @@ fn transport(row: Rect, play: f32) -> Transport {
     Transport { targets, skip, play }
 }
 
+/// The play button as a pill lying down in the round one's place: wider and lower.
+fn pill_play(round: Rect) -> Rect {
+    Rect::from_center_size(round.center(), vec2(round.width() + 12.0, round.height() - 16.0))
+}
+
+/// The capsule a look of capsules lays the transport on: round all five of its targets.
+fn transport_ground(t: &Transport) -> Rect {
+    let all = t.targets.iter().fold(t.targets[0], |a, r| a.union(*r));
+    all.expand2(vec2(FRAME, 0.0))
+}
+
+fn paint_transport_ground(ui: &Ui, t: &Transport, screen: Rect) {
+    if material::style().capsules {
+        let ground = transport_ground(t).intersect(screen);
+        ui.painter().rect_filled(ground, ground.height() / 2.0, material::scheme().surface_container_high);
+    }
+}
+
 /// The play button's corner: a circle while paused, squarer as `playing` goes to 1.
 fn play_radius(size: f32, playing: f32) -> f32 {
     egui::lerp(size / 2.0..=size * 0.32, playing.clamp(0.0, 1.0))
@@ -215,6 +233,18 @@ fn tool_row(ui: &Ui, row: Rect, output: &str, sleep: &str) -> ToolRow {
     ToolRow { rects: [rects[0], rects[1], rects[2]], words: middle > m3::TOOL_ICON_W }
 }
 
+/// `rects` spread over the whole of `row`: each takes an equal share of what is left.
+fn spread(row: Rect, rects: [Rect; 3]) -> [Rect; 3] {
+    let used: f32 = rects.iter().map(|r| r.width()).sum::<f32>() + 2.0 * TOOL_GAP;
+    let more = ((row.width() - used) / 3.0).max(0.0);
+    let mut x = row.left();
+    rects.map(|r| {
+        let wide = Rect::from_min_size(pos2(x, r.top()), vec2(r.width() + more, r.height()));
+        x = wide.right() + TOOL_GAP;
+        wide
+    })
+}
+
 /// The tool a tap landed on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tool {
@@ -227,7 +257,10 @@ enum Tool {
 /// Draw the player's tools in `row`, and say which was tapped. `sleep` is the sleep
 /// timer's label and whether a timer runs.
 fn tools_view(ui: &Ui, row: Rect, id: egui::Id, output: &Output, sleep: (&str, bool)) -> Option<Tool> {
-    let layout = tool_row(ui, row, output.title(), sleep.0);
+    let mut layout = tool_row(ui, row, output.title(), sleep.0);
+    if material::style().capsules {
+        layout.rects = spread(row, layout.rects);
+    }
     let tool = |i: usize| id.with(("tool", i));
     let mut tapped = None;
     if m3::tool_chip(ui, layout.rects[0], glyphs::LYRICS.into(), "Lyrics", false, tool(0)).clicked() {
@@ -294,6 +327,9 @@ pub(super) fn background(app: &App, ctx: &egui::Context, painter: &egui::Painter
     painter.rect_filled(Rect::from_min_max(pos2(rect.left(), split), rect.max), 0.0, bottom);
 }
 
+/// How far a look of capsules frames the cover and the transport, in points.
+const FRAME: f32 = 10.0;
+
 /// How far the controls sink as they fade, in points.
 const SINK: f32 = 56.0;
 
@@ -335,10 +371,10 @@ fn cover_home(app: &App, screen: Rect, insets: Insets) -> Rect {
 fn cover(app: &mut App, ui: &mut Ui, at: Rect, from: Rect, large: bool, track: &Track) {
     let open = app.np_motion.open();
     if !large {
-        widgets::paint_cover_px(ui, at, &track.thumbs, shape::TILE_SMALL, 1.0, (from.width() * ui.ctx().pixels_per_point()) as u32);
+        widgets::paint_cover_px(ui, at, &track.thumbs, super::m3::soft(shape::TILE_SMALL), 1.0, (from.width() * ui.ctx().pixels_per_point()) as u32);
         return;
     }
-    let radius = egui::lerp(shape::TILE_SMALL..=m3::round(shape::ARTWORK), open);
+    let radius = egui::lerp(super::m3::soft(shape::TILE_SMALL)..=m3::round(shape::ARTWORK), open);
     let mut under = ui.new_child(egui::UiBuilder::new().max_rect(at));
     under.multiply_opacity(np_motion::controls_alpha(open));
     if material::style().outlined() {
@@ -346,6 +382,10 @@ fn cover(app: &mut App, ui: &mut Ui, at: Rect, from: Rect, large: bool, track: &
         m3::plate(&under, at, radius, material::scheme().surface_container, m3::Stack::Card);
     } else {
         widgets::soft_shadow(&under, at, radius, 40.0 * open, 0.35);
+    }
+    if material::style().capsules {
+        // The cover stands in a frame of its own, its corners following the cover's.
+        under.painter().rect_filled(at.expand(FRAME), radius + FRAME, material::scheme().surface_container_high);
     }
     // A song with no picture has a see-through tile: on its way over the page it stands on
     // a solid one, or the page would show through it.
@@ -493,6 +533,7 @@ fn art_view(app: &mut App, ui: &mut Ui, screen: Rect, insets: Insets, track: &Tr
 
     // The transport.
     let t = g.transport;
+    paint_transport_ground(ui, &t, screen);
     if m3::IconButton::new(glyphs::SHUFFLE, "Shuffle up next").glyph(SIDE_GLYPH).show_at(ui, t.targets[0].center(), id.with("shuffle")).clicked() {
         app.shuffle_upcoming();
     }
@@ -514,14 +555,20 @@ fn art_view(app: &mut App, ui: &mut Ui, screen: Rect, insets: Insets, track: &Tr
     // The tools: the lyrics, where the music plays (its name, or its icon alone when the
     // row is short of room) and the sleep timer.
     let (sleep_label, sleeping) = sleep::tool_label(app);
-    match tools_view(ui, g.tools, id, &crate::playon::output(), (&sleep_label, sleeping)) {
+    // A look of capsules runs them, and what plays next, as wide as the transport's.
+    let tools = if material::style().capsules { Rect::from_x_y_ranges(transport_ground(&t).intersect(screen).x_range(), g.tools.y_range()) } else { g.tools };
+    match tools_view(ui, tools, id, &crate::playon::output(), (&sleep_label, sleeping)) {
         Some(Tool::Lyrics) => nowplaying::ask_lyrics(app, ui.ctx()),
         Some(Tool::Output) => app.playon.open = true,
         Some(Tool::Sleep) => sleep::open_sheet(app),
         None => {}
     }
 
-    peek(app, ui, g.peek, insets.bottom);
+    if material::style().capsules {
+        peek_capsule(app, ui, g.peek, tools.x_range(), insets.bottom);
+    } else {
+        peek(app, ui, g.peek, insets.bottom);
+    }
 }
 
 /// The like button: a quiet disc, filled with the primary colour once the song is liked.
@@ -561,7 +608,17 @@ fn seek(app: &mut App, ui: &Ui, bar: Rect, track: &Track) -> nowplaying::SeekSta
         phase = (phase - ui.input(|i| i.stable_dt).min(0.1) * 2.6).rem_euclid(std::f32::consts::TAU);
         ui.ctx().data_mut(|d| d.insert_temp(phase_id, phase));
     }
-    m3::wavy_progress(ui, bar, frac, phase, wave);
+    if material::style().capsules {
+        // A capsule filled as far as the song has played, its thumb a bead in it.
+        let line = m3::wave_geom(bar, frac);
+        let x = line.thumb.center().x;
+        let track = Rect::from_center_size(pos2(bar.center().x, line.y), vec2(bar.width() + 8.0, 16.0));
+        ui.painter().rect_filled(track, 8.0, m.glass(0.12));
+        ui.painter().rect_filled(track.with_max_x((x + 8.0).min(track.right())), 8.0, m.primary.gamma_multiply(0.35));
+        ui.painter().circle_filled(pos2(x.clamp(track.left() + 8.0, track.right() - 8.0), line.y), 8.0, m.primary);
+    } else {
+        m3::wavy_progress(ui, bar, frac, phase, wave);
+    }
     // Automix: the stretch that blends into the next song is tinted, its start ticked.
     if s.mix > 0.5 {
         let g = m3::wave_geom(bar, frac);
@@ -609,6 +666,7 @@ fn times(app: &App, ui: &mut Ui, row: Rect, s: &nowplaying::SeekState) {
 /// Previous, play/pause and next, in the transport's three middle targets.
 fn middle(app: &mut App, ui: &Ui, t: &Transport, now: f64) {
     let id = ui.scope_id();
+    let capsules = material::style().capsules;
     if m3::IconButton::new(glyphs::PREVIOUS, "Previous").style(m3::IconStyle::Tonal).size(t.skip).glyph(t.skip * 0.6).show_at(ui, t.targets[1].center(), id.with("previous")).clicked() {
         app.prev();
     }
@@ -619,6 +677,8 @@ fn middle(app: &mut App, ui: &Ui, t: &Transport, now: f64) {
     let morph = theme::anim_bool(ui.ctx(), "np-play-morph", on, 0.2);
     let look = material::style();
     let radius = look.round(play_radius(t.play, morph));
+    // Pebble's is a pill lying down, whether it plays or not.
+    let (rect, radius) = if capsules { let r = pill_play(rect); (r, r.height() / 2.0) } else { (rect, radius) };
     // The one filled button: Sticker's is the accent on a second card, with no soft shadow.
     let (play_fill, play_ink) = (look.accent, look.on_accent);
     if look.outlined() {
@@ -650,10 +710,50 @@ fn middle(app: &mut App, ui: &Ui, t: &Transport, now: f64) {
     }
 }
 
+/// Where a look of capsules says what plays next: one capsule across `x`, in the middle
+/// of the room `peek` leaves above the gesture area.
+fn up_next_capsule(peek: Rect, x: egui::Rangef, gesture_area: f32) -> Rect {
+    let room = Rect::from_x_y_ranges(x, peek.top()..=(peek.bottom() - gesture_area));
+    Rect::from_center_size(pos2(room.center().x, (room.top() + 28.0).min(room.center().y)), vec2(room.width(), 52.0_f32.min(room.height())))
+}
+
+/// What plays next in one capsule; a tap opens the queue.
+fn peek_capsule(app: &mut App, ui: &Ui, peek: Rect, x: egui::Rangef, gesture_area: f32) {
+    let m = material::scheme();
+    let rect = up_next_capsule(peek, x, gesture_area);
+    let resp = named(ui.interact(rect, ui.scope_id().with("np-peek"), Sense::click()), "Up next");
+    let round = rect.height() / 2.0;
+    ui.painter().rect_filled(rect, round, m.surface_container_high);
+    if resp.is_pointer_button_down_on() {
+        ui.painter().rect_filled(rect, round, m.on_surface.gamma_multiply(0.08));
+    }
+    let cover = Rect::from_center_size(pos2(rect.left() + round, rect.center().y), Vec2::splat(rect.height() - 12.0));
+    let mark = pos2(rect.right() - round - 2.0, rect.center().y);
+    let line = match app.queue.upcoming().cloned() {
+        Some(next) => {
+            widgets::paint_cover(ui, cover, &next.thumbs, cover.width() / 2.0, 1.0);
+            let artist = next.artist_line();
+            if artist.is_empty() { format!("Up next: {}", next.title) } else { format!("Up next: {} \u{2022} {artist}", next.title) }
+        }
+        None => {
+            ui.painter().rect_filled(cover, cover.width() / 2.0, m.surface_container_highest);
+            glyphs::draw(ui, cover.center(), 20.0, glyphs::QUEUE, m.on_surface_variant);
+            if app.autoplay { "Similar songs follow".to_owned() } else { "Nothing plays after this song".to_owned() }
+        }
+    };
+    let left = cover.right() + 12.0;
+    let g = m3::galley(ui, &line, Type::TitleSmall, m.on_surface, (mark.x - 20.0 - left).max(0.0));
+    ui.painter().galley(pos2(left, rect.center().y - g.size().y / 2.0), g, m.on_surface);
+    glyphs::draw(ui, mark, 24.0, glyphs::QUEUE, m.on_surface_variant);
+    if resp.clicked() {
+        app.np_tab = NpTab::UpNext;
+    }
+}
+
 /// The peek at what plays next, at the foot of the artwork view: a tap opens the queue.
 fn peek(app: &mut App, ui: &Ui, rect: Rect, gesture_area: f32) {
     let m = material::scheme();
-    let corners = CornerRadius { nw: shape::CARD as u8, ne: shape::CARD as u8, sw: 0, se: 0 };
+    let corners = CornerRadius { nw: super::m3::soft(shape::CARD) as u8, ne: super::m3::soft(shape::CARD) as u8, sw: 0, se: 0 };
     let resp = named(ui.interact(rect, ui.scope_id().with("np-peek"), Sense::click()), "Up next");
     ui.painter().rect_filled(rect, corners, m.surface_container_low);
     m3::outline(ui, rect, corners);
@@ -661,17 +761,18 @@ fn peek(app: &mut App, ui: &Ui, rect: Rect, gesture_area: f32) {
         ui.painter().rect_filled(rect, corners, m.on_surface.gamma_multiply(0.08));
     }
     let g = peek_geom(Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - gesture_area)));
+    let cover_round = if material::style().capsules { g.cover.width() / 2.0 } else { shape::CHIP };
     ui.painter().rect_filled(g.handle, 2.0, m.outline);
     if let Some(at) = g.label {
         m3::text(ui, at, "UP NEXT", Type::LabelMedium, m.on_surface_variant, 200.0);
     }
     match app.queue.upcoming().cloned() {
         Some(next) => {
-            widgets::paint_cover(ui, g.cover, &next.thumbs, shape::CHIP, 1.0);
+            widgets::paint_cover(ui, g.cover, &next.thumbs, cover_round, 1.0);
             m3::two_lines(ui, g.text.left(), g.text.center().y, g.text.width(), &next.title, Type::BodyLarge, m.on_surface, &next.artist_line(), Type::BodyMedium, m.on_surface_variant);
         }
         None => {
-            ui.painter().rect_filled(g.cover, shape::CHIP, m.surface_container_highest);
+            ui.painter().rect_filled(g.cover, cover_round, m.surface_container_highest);
             glyphs::draw(ui, g.cover.center(), 22.0, glyphs::QUEUE, m.on_surface_variant);
             let note = if app.autoplay { "Similar songs follow when they are found" } else { "Nothing plays after this song" };
             m3::two_lines(ui, g.text.left(), g.text.center().y, g.text.width(), "End of the queue", Type::BodyLarge, m.on_surface, note, Type::BodyMedium, m.on_surface_variant);
@@ -707,6 +808,7 @@ fn panel_view(app: &mut App, ui: &mut Ui, screen: Rect, insets: Insets, tab: NpT
     times(app, ui, g.times, &s);
 
     let t = g.transport;
+    paint_transport_ground(ui, &t, screen);
     // The song's options and, with the lyrics up, theirs.
     let options = m3::IconButton::new(glyphs::MORE, "Options").show_at(ui, t.targets[0].center(), id.with("options"));
     nowplaying::options_popup(app, &options, heard, tab == NpTab::Lyrics && !app.no_lyrics());
@@ -724,6 +826,22 @@ fn panel_view(app: &mut App, ui: &mut Ui, screen: Rect, insets: Insets, tab: NpT
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capsules_at_the_players_foot_fill_its_width_and_stay_apart() {
+        for (w, h) in SCREENS {
+            let g = art_geom(screen(w, h), INSETS);
+            let ground = transport_ground(&g.transport).intersect(screen(w, h));
+            let row = Rect::from_x_y_ranges(ground.x_range(), g.tools.y_range());
+            let small = |x: f32, w: f32| Rect::from_min_size(pos2(x, row.top()), vec2(w, row.height()));
+            let wide = spread(row, [small(0.0, 90.0), small(100.0, 48.0), small(160.0, 120.0)]);
+            assert!((wide[0].left() - row.left()).abs() < 0.01 && (wide[2].right() - row.right()).abs() < 0.5, "{w}: {wide:?} in {row:?}");
+            assert!((wide[1].left() - wide[0].right() - TOOL_GAP).abs() < 0.01);
+            let next = up_next_capsule(g.peek, row.x_range(), INSETS.bottom);
+            assert!(next.top() >= g.tools.bottom() && next.bottom() <= h - INSETS.bottom, "{w} x {h}: {next:?}");
+            assert!(next.height() >= m3::TOUCH, "{w} x {h}: a finger can hit it");
+        }
+    }
 
     /// Phones from narrow to wide, short ones among them: (width, height).
     const SCREENS: [(f32, f32); 6] = [(360.0, 640.0), (360.0, 800.0), (384.0, 832.0), (393.0, 873.0), (412.0, 900.0), (412.0, 915.0)];

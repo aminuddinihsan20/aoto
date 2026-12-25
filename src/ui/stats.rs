@@ -342,7 +342,7 @@ fn top_cards(ui: &mut Ui, s: &Summary) {
             if card == 0 {
                 super::phone::cookie(ui, corner, 26.0, m.tertiary_container);
             } else {
-                ui.painter().rect_filled(Rect::from_center_size(corner, vec2(48.0, 48.0)), shape::TILE, m.secondary_container);
+                ui.painter().rect_filled(Rect::from_center_size(corner, vec2(48.0, 48.0)), super::m3::soft(shape::TILE), m.secondary_container);
             }
             m3::text(ui, pos2(left, r.top() + 18.0), &label.to_uppercase(), Type::LabelMedium, m.on_surface_variant, text_w);
             m3::text(ui, pos2(left, r.top() + 38.0), name, Type::TitleLarge.spec().weight(Weight::Medium), m.on_surface, text_w);
@@ -381,7 +381,7 @@ fn top_songs(ui: &mut Ui, songs: &[TopSong], accent: Color32) {
             let rank = m3::galley(ui, &(i + 1).to_string(), Type::HeadlineSmall, m.primary, 30.0);
             ui.painter().galley(pos2(row.left() + 14.0 - rank.size().x / 2.0, row.center().y - rank.size().y / 2.0), rank, m.primary);
             let cover = Rect::from_center_size(pos2(row.left() + 34.0 + 24.0, row.center().y), vec2(48.0, 48.0));
-            widgets::paint_cover(ui, cover, &thumbs_of(&top.song), shape::TILE_SMALL, 1.0);
+            widgets::paint_cover(ui, cover, &thumbs_of(&top.song), super::m3::soft(shape::TILE_SMALL), 1.0);
             let plays_g = m3::galley(ui, &plays, Type::LabelLarge, m.on_surface_variant, 120.0);
             let left = cover.right() + 16.0;
             let text_w = (row.right() - plays_g.size().x - 14.0 - left).max(20.0);

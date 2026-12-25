@@ -1200,7 +1200,9 @@ pub(super) fn audio_badge(app: &App, ui: &mut Ui, at: egui::Pos2, small: bool) -
     let Some((_, info)) = app.audio_info.as_ref() else { return 0.0 };
     let font = badge_font(small);
     // A mix in progress wears its own name over the quality mark; the details keep the truth.
-    let g = widgets::galley(ui, if app.mixing() { "Mixing" } else { info.badge() }, font, Color32::WHITE, 200.0);
+    // White over the dark player; on a light one it is written in the page's ink.
+    let words = if super::m3::on() && theme::light() { crate::material::scheme().on_surface } else { Color32::WHITE };
+    let g = widgets::galley(ui, if app.mixing() { "Mixing" } else { info.badge() }, font, words, 200.0);
     let gh = glyph_side(small);
     // Dolby's lockup carries its own words, so it stands alone instead of beside them.
     let lockup = info.atmos && !app.mixing();
@@ -1423,7 +1425,7 @@ fn source_row(ui: &mut Ui, name: &str, sync: SyncKind, current: bool) -> bool {
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
         let resp = named(resp, &format!("Lyrics source {name}"));
         if current || resp.is_pointer_button_down_on() {
-            ui.painter().rect_filled(rect, crate::material::shape::TILE_SMALL, if current { m.secondary_container } else { m.on_surface.gamma_multiply(0.1) });
+            ui.painter().rect_filled(rect, super::m3::soft(crate::material::shape::TILE_SMALL), if current { m.secondary_container } else { m.on_surface.gamma_multiply(0.1) });
         }
         ui.painter().circle_filled(pos2(rect.left() + 24.0, rect.center().y), 4.0, sync_color(sync));
         let (ink, dim) = if current { (m.on_secondary_container, m.on_secondary_container.gamma_multiply(0.8)) } else { (m.on_surface, m.on_surface_variant) };

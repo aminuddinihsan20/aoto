@@ -335,13 +335,13 @@ fn dialog_row_material(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyp
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
     let resp = widgets::named(resp, label);
     if resp.is_pointer_button_down_on() {
-        ui.painter().rect_filled(rect.expand2(vec2(8.0, 0.0)), crate::material::shape::TILE_SMALL, m.on_surface.gamma_multiply(0.1));
+        ui.painter().rect_filled(rect.expand2(vec2(8.0, 0.0)), super::m3::soft(crate::material::shape::TILE_SMALL), m.on_surface.gamma_multiply(0.1));
     }
     let art = egui::Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(40.0, 40.0));
     match (thumbs, glyph) {
-        (Some(t), _) => widgets::paint_cover(ui, art, t, crate::material::shape::CHIP, 1.0),
+        (Some(t), _) => widgets::paint_cover(ui, art, t, super::m3::soft(crate::material::shape::CHIP), 1.0),
         (None, Some(g)) => {
-            ui.painter().rect_filled(art, crate::material::shape::CHIP, m.primary_container);
+            ui.painter().rect_filled(art, super::m3::soft(crate::material::shape::CHIP), m.primary_container);
             m3::paint_icon(ui, art.center(), 20.0, g.into(), m.primary);
         }
         _ => {}

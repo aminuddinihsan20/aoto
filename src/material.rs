@@ -237,15 +237,18 @@ pub enum Look {
     Indigo,
     /// Outlined cards with a second card behind them, in soft pastels.
     Sticker,
+    /// Indigo's colours in capsules that float on the page: rows, chips, bars, the dock.
+    Pebble,
 }
 
 impl Look {
-    pub const ALL: [Look; 2] = [Look::Indigo, Look::Sticker];
+    pub const ALL: [Look; 3] = [Look::Indigo, Look::Sticker, Look::Pebble];
 
     pub fn label(self) -> &'static str {
         match self {
             Look::Indigo => "Indigo",
             Look::Sticker => "Sticker",
+            Look::Pebble => "Pebble",
         }
     }
 
@@ -254,6 +257,7 @@ impl Look {
         match self {
             Look::Indigo => "indigo",
             Look::Sticker => "sticker",
+            Look::Pebble => "pebble",
         }
     }
 
@@ -289,20 +293,41 @@ pub struct Style {
     pub on_accent: Color32,
     /// The most a corner is rounded; `None` leaves the shape scale as it is.
     pub corner: Option<f32>,
+    /// Everything is a capsule: corners grow until what is inside follows what is round it.
+    pub capsules: bool,
+    /// The dock's card, and the ground of the destination that is open.
+    pub dock: Color32,
+    pub dock_on: Color32,
 }
 
 impl Style {
     /// The style of `look` drawn with `scheme`.
     pub fn of(look: Look, scheme: &Scheme) -> Style {
         match look {
-            Look::Indigo => Style { outline: 0.0, stack: 0.0, line: scheme.outline_variant, accent: scheme.primary, on_accent: scheme.on_primary, corner: None },
+            Look::Indigo => Style {
+                outline: 0.0,
+                stack: 0.0,
+                line: scheme.outline_variant,
+                accent: scheme.primary,
+                on_accent: scheme.on_primary,
+                corner: None,
+                capsules: false,
+                dock: scheme.surface_container_high,
+                dock_on: scheme.secondary_container,
+            },
+            Look::Pebble => {
+                // The dock stands on rows of its own shape: a tint of the accent tells it from them.
+                let dark = scheme.surface.r() < 0x80;
+                let (dock, dock_on) = if dark { (rgb(0x30324A), rgb(0x52567E)) } else { (rgb(0xD5D8F4), rgb(0xB4B9EA)) };
+                Style { capsules: true, dock, dock_on, ..Style::of(Look::Indigo, scheme) }
+            }
             Look::Sticker => {
                 // In the dark the lines are a step quieter than the text (the scheme's
                 // secondary), so a page full of outlined cards does not glare; in the
                 // light they are the ink itself.
                 let dark = scheme.surface.r() < 0x80;
                 let line = if dark { scheme.secondary } else { scheme.on_surface };
-                Style { outline: 1.5, stack: 4.0, line, accent: scheme.primary_container, on_accent: scheme.on_primary_container, corner: Some(12.0) }
+                Style { outline: 1.5, stack: 4.0, line, accent: scheme.primary_container, on_accent: scheme.on_primary_container, corner: Some(12.0), capsules: false, dock: scheme.surface_container, dock_on: scheme.secondary_container }
             }
         }
     }
@@ -314,7 +339,16 @@ impl Style {
 
     /// A corner of the shape scale as this look rounds it.
     pub fn round(&self, corner: f32) -> f32 {
+        if self.capsules {
+            // Covers of 48 come out as circles in rows of 64, eight apart all round.
+            return (corner * 2.0).min(corner + 12.0);
+        }
         self.corner.map_or(corner, |most| corner.min(most))
+    }
+
+    /// A corner every other look leaves as the scale has it.
+    pub fn soft(&self, corner: f32) -> f32 {
+        if self.capsules { self.round(corner) } else { corner }
     }
 }
 
@@ -339,9 +373,9 @@ fn pick(look: Look, light: bool, black: bool) -> &'static Scheme {
         // Sticker's dark page is black already: Pure black changes nothing there.
         (Look::Sticker, true, _) => &Scheme::STICKER_LIGHT,
         (Look::Sticker, false, _) => &Scheme::STICKER_DARK,
-        (Look::Indigo, true, _) => &Scheme::LIGHT,
-        (Look::Indigo, false, true) => &Scheme::BLACK,
-        (Look::Indigo, false, false) => &Scheme::DARK,
+        (Look::Indigo | Look::Pebble, true, _) => &Scheme::LIGHT,
+        (Look::Indigo | Look::Pebble, false, true) => &Scheme::BLACK,
+        (Look::Indigo | Look::Pebble, false, false) => &Scheme::DARK,
     }
 }
 
@@ -519,6 +553,30 @@ pub mod shape {
 mod tests {
     use super::*;
 
+    #[test]
+    fn pebble_rounds_what_is_inside_to_follow_what_is_round_it() {
+        let p = Style::of(Look::Pebble, &Scheme::DARK);
+        assert!(p.capsules && !p.outlined());
+        assert_eq!(p.round(shape::CARD_SMALL), 32.0, "half a song row: a capsule");
+        assert_eq!(p.round(shape::TILE_SMALL), 24.0, "its cover, eight in from the row: a circle");
+        assert_eq!(p.round(shape::CHIP), 16.0, "half a chip");
+        assert_eq!(*pick(Look::Pebble, false, true), Scheme::BLACK, "pure black works as in Indigo");
+        assert_ne!(p.dock, p.dock_on);
+        assert_ne!(p.dock, Scheme::DARK.surface_container_high, "the dock is told from the rows behind it");
+    }
+
+    #[test]
+    fn the_other_looks_keep_their_corners() {
+        for look in [Look::Indigo, Look::Sticker] {
+            let s = Style::of(look, &Scheme::DARK);
+            assert!(!s.capsules);
+            for c in [shape::CHIP, shape::TILE_SMALL, shape::TILE, shape::CARD_SMALL, shape::CARD, shape::ARTWORK] {
+                assert_eq!(s.soft(c), c, "{look:?}");
+            }
+        }
+        assert_eq!(Look::from_code("pebble"), Look::Pebble);
+    }
+
     fn hex(s: &str) -> Color32 {
         crate::preset::hex(s).expect("a #rrggbb colour")
     }
@@ -606,7 +664,7 @@ mod tests {
         }
         assert_eq!(Look::from_code(""), Look::Indigo);
         assert_eq!(Look::from_code("neon"), Look::Indigo);
-        assert_eq!(Look::ALL.map(Look::label), ["Indigo", "Sticker"]);
+        assert_eq!(Look::ALL.map(Look::label), ["Indigo", "Sticker", "Pebble"]);
     }
 
     fn ratio(a: Color32, b: Color32) -> f32 {

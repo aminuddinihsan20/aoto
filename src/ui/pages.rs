@@ -409,8 +409,8 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
             if crate::material::style().outlined() {
                 m3::plate(ui, bar, m3::round(crate::material::shape::CARD), m.surface_container_high, m3::Stack::Ink);
             } else {
-                widgets::soft_shadow(ui, bar, crate::material::shape::CARD, 16.0, 0.35);
-                ui.painter().rect_filled(bar, crate::material::shape::CARD, m.surface_container_high);
+                widgets::soft_shadow(ui, bar, super::m3::soft(crate::material::shape::CARD), 16.0, 0.35);
+                ui.painter().rect_filled(bar, super::m3::soft(crate::material::shape::CARD), m.surface_container_high);
             }
             let cy = bar.top() + 8.0 + m3::TOUCH / 2.0;
             let mut tapped = None;
@@ -852,9 +852,9 @@ fn top_result_material(ui: &mut Ui, c: &Card, pick: bool, liked: bool, acts: &mu
     let g = top_result_geom(rect);
     super::m3::plate(ui, rect, super::m3::round(shape::CARD), m.surface_container_high, super::m3::Stack::Card);
     if resp.is_pointer_button_down_on() {
-        ui.painter().rect_filled(rect, shape::CARD, m.on_surface.gamma_multiply(0.08));
+        ui.painter().rect_filled(rect, super::m3::soft(shape::CARD), m.on_surface.gamma_multiply(0.08));
     }
-    paint_cover(ui, g.cover, &c.thumbs, if c.round { g.cover.width() / 2.0 } else { shape::TILE }, 1.0);
+    paint_cover(ui, g.cover, &c.thumbs, if c.round { g.cover.width() / 2.0 } else { super::m3::soft(shape::TILE) }, 1.0);
     let over = m3::text(ui, g.text.min, "TOP RESULT", Type::LabelMedium, m.on_surface_variant, g.text.width());
     let title = m3::galley_wrapped(ui, &c.title, Type::TitleLarge, m.on_surface, g.text.width(), 2);
     let title_h = title.size().y;
@@ -866,7 +866,7 @@ fn top_result_material(ui: &mut Ui, c: &Card, pick: bool, liked: bool, acts: &mu
     let playing = active == Some(true);
     let name = format!("{} {}", if playing { "Pause" } else { "Play" }, c.title);
     let glyph = if playing { super::glyphs::PAUSE } else { super::glyphs::PLAY };
-    let play = m3::IconButton::new(glyph, &name).style(m3::IconStyle::Filled).size(m3::TOUCH).radius(shape::TILE).show_at(ui, g.play.center(), resp.id.with("play"));
+    let play = m3::IconButton::new(glyph, &name).style(m3::IconStyle::Filled).size(m3::TOUCH).radius(super::m3::soft(shape::TILE)).show_at(ui, g.play.center(), resp.id.with("play"));
     if play.clicked() {
         acts.push(match &c.target {
             _ if active.is_some() => Action::TogglePlay,
@@ -1450,7 +1450,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         if crate::material::style().outlined() {
             m3::plate(ui, img, cover_radius, crate::material::scheme().surface_container, m3::Stack::Card);
         } else {
-            widgets::soft_shadow(ui, img, shape::CARD, 28.0, 0.45);
+            widgets::soft_shadow(ui, img, super::m3::soft(shape::CARD), 28.0, 0.45);
         }
         paint_cover(ui, img, &c.thumbs, cover_radius, 1.0);
         if let Some(s) = &sprite {
@@ -3335,7 +3335,7 @@ pub(super) fn settings_row(app: &mut App, ui: &mut Ui, row: Row) {
         Row::Look => {
             use crate::material::Look;
             let mut pick = None;
-            setting_row(ui, "Theme", Some("Indigo is Aoto's own look. Sticker draws outlined cards with a second card behind them, in soft pastels."), |ui| {
+            setting_row(ui, "Theme", Some("Indigo is Aoto's own look. Sticker draws outlined cards with a second card behind them, in soft pastels. Pebble keeps Indigo's colours and makes everything a capsule."), |ui| {
                 if m3::on() {
                     let labels = Look::ALL.map(|l| l.label());
                     let chosen = Look::ALL.iter().position(|l| *l == app.look).unwrap_or(0);
@@ -4489,7 +4489,7 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
         let (rect, resp) = ui.allocate_exact_size(vec2(w, material_row_height(text_h, Slot::Absent)), Sense::click());
         let resp = named(resp, title);
         if resp.is_pointer_button_down_on() {
-            ui.painter().rect_filled(rect.expand2(vec2(12.0, 0.0)), crate::material::shape::CARD_SMALL, theme::glass(0.1));
+            ui.painter().rect_filled(rect.expand2(vec2(12.0, 0.0)), super::m3::soft(crate::material::shape::CARD_SMALL), theme::glass(0.1));
         }
         let top = rect.center().y - text_h / 2.0;
         let title_h = title_g.size().y;

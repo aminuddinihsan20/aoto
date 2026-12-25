@@ -86,16 +86,18 @@ pub fn outline(ui: &Ui, rect: Rect, radius: impl Into<CornerRadius>) {
 /// The ground under the row that is playing (or the one chosen): a tonal wash, and in a
 /// look that draws lines an outlined card, since its wash alone is too near the page.
 pub fn row_wash(ui: &Ui, rect: Rect, fill: Color32) {
-    if material::style().outlined() {
+    if material::style().outlined() || material::style().capsules {
         // The card reaches past the row's sides, round its cover. A list that shows
         // exactly its rows' width would cut the line's sides off (or leave the cover
         // standing out of it), so the card is drawn through the list's sides, as far as
         // the screen's; top and bottom stay the list's, so it still scrolls under a header.
         let (frame, clip) = row_frame(rect, ui.clip_rect(), ui.ctx().content_rect());
         // (The list's own painter can only be narrowed, so the layer's is used.)
-        ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(clip).add(plate_shape(frame, round(shape::CARD_SMALL), fill, Stack::None));
+        let mut painter = ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(clip);
+        painter.set_opacity(ui.opacity());
+        painter.add(plate_shape(frame, round(shape::CARD_SMALL), fill, Stack::None));
     } else {
-        ui.painter().rect_filled(rect, shape::CARD_SMALL, fill);
+        ui.painter().rect_filled(rect, soft(shape::CARD_SMALL), fill);
     }
 }
 
@@ -110,6 +112,19 @@ pub fn row_frame(rect: Rect, clip: Rect, screen: Rect) -> (Rect, Rect) {
 /// A corner as the look rounds it (Sticker's are squarer).
 pub fn round(corner: f32) -> f32 {
     material::style().round(corner)
+}
+
+/// A corner that only a look of capsules changes (Pebble); the others keep the scale's.
+pub fn soft(corner: f32) -> f32 {
+    material::style().soft(corner)
+}
+
+/// The capsule a row stands on in a look of capsules; nothing in the others.
+pub fn row_capsule(ui: &Ui, rect: Rect, current: bool) {
+    if material::style().capsules {
+        let m = material::scheme();
+        row_wash(ui, rect, if current { m.secondary_container } else { m.surface_container });
+    }
 }
 
 // ------------------------------------------------------------------ text
@@ -296,7 +311,7 @@ pub fn filter_chip_size(ui: &Ui, label: &str, selected: bool) -> Vec2 {
 /// check, otherwise it is an outline.
 pub fn filter_chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let (m, style) = (material::scheme(), material::style());
-    let ink = if selected { if style.outlined() { style.on_accent } else { m.on_secondary_container } } else if style.outlined() { m.on_surface } else { m.on_surface_variant };
+    let ink = if selected { if style.outlined() || style.capsules { style.on_accent } else { m.on_secondary_container } } else if style.outlined() { m.on_surface } else { m.on_surface_variant };
     let label_g = galley(ui, label, Type::LabelLarge, ink, 240.0);
     let lead = chip_lead(selected);
     let (rect, resp) = ui.allocate_exact_size(vec2(lead + label_g.size().x + 16.0, TOUCH), Sense::click());
@@ -304,18 +319,20 @@ pub fn filter_chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let chip = Rect::from_center_size(rect.center(), vec2(rect.width(), CHIP_H));
     if style.outlined() {
         // Sticker: the chosen chip is the accent on a second card, the others plain cards.
-        plate(ui, chip, shape::CHIP, if selected { style.accent } else { m.surface_container }, if selected { Stack::Ink } else { Stack::None });
+        plate(ui, chip, soft(shape::CHIP), if selected { style.accent } else { m.surface_container }, if selected { Stack::Ink } else { Stack::None });
         if selected {
             widgets::icon_at(ui, pos2(chip.left() + 8.0 + 9.0, chip.center().y), icon::CHECK, 16.0, ink);
         }
     } else if selected {
-        ui.painter().rect_filled(chip, shape::CHIP, m.secondary_container);
+        ui.painter().rect_filled(chip, soft(shape::CHIP), if style.capsules { style.accent } else { m.secondary_container });
         widgets::icon_at(ui, pos2(chip.left() + 8.0 + 9.0, chip.center().y), icon::CHECK, 16.0, ink);
+    } else if style.capsules {
+        ui.painter().rect_filled(chip, soft(shape::CHIP), m.surface_container_high);
     } else {
-        ui.painter().rect_stroke(chip, shape::CHIP, Stroke::new(1.0, m.outline_variant), StrokeKind::Inside);
+        ui.painter().rect_stroke(chip, soft(shape::CHIP), Stroke::new(1.0, m.outline_variant), StrokeKind::Inside);
     }
     if resp.is_pointer_button_down_on() {
-        ui.painter().rect_filled(chip, shape::CHIP, ink.gamma_multiply(PRESSED));
+        ui.painter().rect_filled(chip, soft(shape::CHIP), ink.gamma_multiply(PRESSED));
     }
     ui.painter().galley(pos2(chip.left() + lead, chip.center().y - label_g.size().y / 2.0), label_g, ink);
     resp
@@ -696,15 +713,16 @@ pub fn list_row(ui: &mut Ui, r: &ListRow) -> ListRowOut {
     let trailing = r.trailing.map(|t| galley(ui, t, Type::BodyMedium, m.on_surface_variant, 120.0));
     let trailing_w = trailing.as_ref().map_or(if r.chevron { 20.0 } else { 0.0 }, |t| t.size().x);
     let g = row_geom(rect, cover, trailing_w, r.more.is_some());
-    if r.active || row.is_pointer_button_down_on() {
+    row_capsule(ui, rect.expand2(vec2(8.0, 0.0)), r.active);
+    if (r.active && !material::style().capsules) || row.is_pointer_button_down_on() {
         let ground = rect.expand2(vec2(8.0, 0.0));
-        if r.active {
+        if r.active && !material::style().capsules {
             row_wash(ui, ground, m.surface_container);
         } else {
-            ui.painter().rect_filled(ground, shape::CARD_SMALL, m.on_surface.gamma_multiply(PRESSED));
+            ui.painter().rect_filled(ground, soft(shape::CARD_SMALL), m.on_surface.gamma_multiply(PRESSED));
         }
     }
-    let radius = if r.round { cover / 2.0 } else { shape::TILE_SMALL };
+    let radius = if r.round { cover / 2.0 } else { soft(shape::TILE_SMALL) };
     match r.tile {
         Some(icon) => {
             ui.painter().rect_filled(g.cover, radius, m.primary_container);
@@ -809,12 +827,14 @@ pub fn assist_chip(ui: &mut Ui, label: &str, glyph: Option<char>) -> Response {
     let resp = named(resp, label);
     let chip = Rect::from_center_size(rect.center(), vec2(rect.width(), CHIP_H));
     if material::style().outlined() {
-        plate(ui, chip, shape::CHIP, m.surface_container, Stack::None);
+        plate(ui, chip, soft(shape::CHIP), m.surface_container, Stack::None);
+    } else if material::style().capsules {
+        ui.painter().rect_filled(chip, soft(shape::CHIP), m.surface_container_high);
     } else {
-        ui.painter().rect_stroke(chip, shape::CHIP, Stroke::new(1.0, m.outline_variant), StrokeKind::Inside);
+        ui.painter().rect_stroke(chip, soft(shape::CHIP), Stroke::new(1.0, m.outline_variant), StrokeKind::Inside);
     }
     if resp.is_pointer_button_down_on() {
-        ui.painter().rect_filled(chip, shape::CHIP, m.on_surface.gamma_multiply(PRESSED));
+        ui.painter().rect_filled(chip, soft(shape::CHIP), m.on_surface.gamma_multiply(PRESSED));
     }
     if let Some(glyph) = glyph {
         widgets::icon_at(ui, pos2(chip.left() + 8.0 + 9.0, chip.center().y), glyph, 16.0, m.on_surface_variant);
@@ -839,11 +859,11 @@ pub fn fab(ui: &Ui, rect: Rect, icon: impl Into<Icon>, name: &str, id: egui::Id)
     if material::style().outlined() {
         plate(ui, rect, round(shape::TILE), m.primary_container, Stack::Ink);
     } else {
-        widgets::soft_shadow(ui, rect, shape::TILE, 12.0, 0.35);
-        ui.painter().rect_filled(rect, shape::TILE, m.primary_container);
+        widgets::soft_shadow(ui, rect, soft(shape::TILE), 12.0, 0.35);
+        ui.painter().rect_filled(rect, soft(shape::TILE), m.primary_container);
     }
     if resp.is_pointer_button_down_on() {
-        ui.painter().rect_filled(rect, shape::TILE, m.on_primary_container.gamma_multiply(PRESSED));
+        ui.painter().rect_filled(rect, soft(shape::TILE), m.on_primary_container.gamma_multiply(PRESSED));
     }
     paint_icon(ui, rect.center(), 24.0, icon.into(), m.on_primary_container);
     resp
@@ -901,7 +921,7 @@ pub fn nav_row(ui: &mut Ui, icon: Icon, title: &str, summary: &str) -> Response 
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), NAV_ROW_H), Sense::click());
     let resp = named(resp, title);
     if resp.is_pointer_button_down_on() {
-        ui.painter().rect_filled(rect.expand2(vec2(12.0, 0.0)), shape::CARD_SMALL, m.on_surface.gamma_multiply(PRESSED));
+        ui.painter().rect_filled(rect.expand2(vec2(12.0, 0.0)), soft(shape::CARD_SMALL), m.on_surface.gamma_multiply(PRESSED));
     }
     let disc = pos2(rect.left() + 16.0, rect.center().y);
     ui.painter().circle_filled(disc, 20.0, m.secondary_container);
@@ -970,7 +990,7 @@ pub struct Segment {
 pub fn segment(ui: &Ui, body: Rect, label: &str, s: &Segment) {
     let m = material::scheme();
     let round = (body.height() / 2.0).min(255.0) as u8;
-    let flat = shape::CHIP as u8;
+    let flat = if material::style().capsules { round } else { soft(shape::CHIP) as u8 };
     let corners = if s.on {
         CornerRadius::same(round)
     } else {
@@ -981,9 +1001,9 @@ pub fn segment(ui: &Ui, body: Rect, label: &str, s: &Segment) {
     if look.outlined() {
         // Sticker: every segment is a small card; the chosen one is sky blue.
         let (fill, ink) = if s.on { (m.secondary_container, m.on_secondary_container) } else { (m.surface_container, m.on_surface) };
-        plate(ui, body.shrink2(vec2(1.0, 0.0)), shape::CHIP, fill.gamma_multiply(s.fade), Stack::None);
+        plate(ui, body.shrink2(vec2(1.0, 0.0)), soft(shape::CHIP), fill.gamma_multiply(s.fade), Stack::None);
         if s.pressed {
-            ui.painter().rect_filled(body, shape::CHIP, ink.gamma_multiply(PRESSED));
+            ui.painter().rect_filled(body, soft(shape::CHIP), ink.gamma_multiply(PRESSED));
         }
         let ink = ink.gamma_multiply(s.fade);
         let role = if body.width() < 46.0 { Type::LabelMedium } else { Type::LabelLarge };
@@ -1018,7 +1038,7 @@ pub fn dialog_frame() -> egui::Frame {
     }
     egui::Frame::new()
         .fill(material::scheme().surface_container_high)
-        .corner_radius(shape::CARD as u8)
+        .corner_radius(soft(shape::CARD) as u8)
         .shadow(egui::epaint::Shadow { offset: [0, 12], blur: 40, spread: 0, color: theme::shade(0.5) })
 }
 
@@ -1053,12 +1073,12 @@ pub fn text_field(ui: &mut Ui, text: &mut String, hint: &str, multiline: bool) -
     if look.outlined() {
         // Sticker: a card with the look's own line, a little heavier while typed in.
         ui.painter().set(outline, egui::Shape::Vec(vec![
-            egui::Shape::rect_filled(rect, shape::TILE_SMALL, m.surface_container),
-            egui::Shape::rect_stroke(rect, shape::TILE_SMALL, Stroke::new(look.outline + focus * 0.5, look.line), StrokeKind::Inside),
+            egui::Shape::rect_filled(rect, soft(shape::TILE_SMALL), m.surface_container),
+            egui::Shape::rect_stroke(rect, soft(shape::TILE_SMALL), Stroke::new(look.outline + focus * 0.5, look.line), StrokeKind::Inside),
         ]));
         return resp;
     }
-    ui.painter().set(outline, egui::Shape::rect_stroke(rect, shape::TILE_SMALL, Stroke::new(1.0 + focus, theme::lerp_color(m.outline, m.primary, focus)), StrokeKind::Inside));
+    ui.painter().set(outline, egui::Shape::rect_stroke(rect, soft(shape::TILE_SMALL), Stroke::new(1.0 + focus, theme::lerp_color(m.outline, m.primary, focus)), StrokeKind::Inside));
     resp
 }
 
@@ -1165,12 +1185,12 @@ pub fn dropdown(ui: &mut Ui, value: &str, width: f32, name: &str) -> Response {
     let resp = named(resp, name);
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     if material::style().outlined() {
-        plate(ui, rect, shape::TILE_SMALL, m.surface_container, Stack::Card);
+        plate(ui, rect, soft(shape::TILE_SMALL), m.surface_container, Stack::Card);
     } else {
-        ui.painter().rect_filled(rect, shape::TILE_SMALL, m.surface_container_highest);
+        ui.painter().rect_filled(rect, soft(shape::TILE_SMALL), m.surface_container_highest);
     }
     if resp.is_pointer_button_down_on() {
-        ui.painter().rect_filled(rect, shape::TILE_SMALL, m.on_surface.gamma_multiply(PRESSED));
+        ui.painter().rect_filled(rect, soft(shape::TILE_SMALL), m.on_surface.gamma_multiply(PRESSED));
     }
     let g = galley(ui, value, Type::BodyLarge, m.on_surface, rect.width() - 16.0 - 40.0);
     ui.painter().galley(pos2(rect.left() + 16.0, rect.center().y - g.size().y / 2.0), g, m.on_surface);
@@ -1296,9 +1316,11 @@ fn tool_chip_body(ui: &Ui, rect: Rect, label: &str, on: bool, id: egui::Id) -> (
 pub fn tool_chip(ui: &Ui, rect: Rect, icon: Icon, label: &str, on: bool, id: egui::Id) -> Response {
     let m = material::scheme();
     let (resp, body, ink) = tool_chip_body(ui, rect, label, on, id);
-    paint_icon(ui, pos2(body.left() + 16.0 + 10.0, body.center().y), 20.0, icon, if on { m.primary } else { m.on_surface_variant });
     let g = galley(ui, label, Type::LabelLarge, ink, (body.width() - 62.0).max(0.0));
-    ui.painter().galley(pos2(body.left() + 44.0, body.center().y - g.size().y / 2.0), g, ink);
+    // In a chip wider than it asked, the mark and the label stand together in its middle.
+    let left = body.left() + ((body.width() - 62.0 - g.size().x) / 2.0).max(0.0);
+    paint_icon(ui, pos2(left + 16.0 + 10.0, body.center().y), 20.0, icon, if on { m.primary } else { m.on_surface_variant });
+    ui.painter().galley(pos2(left + 44.0, body.center().y - g.size().y / 2.0), g, ink);
     resp
 }
 
@@ -1322,7 +1344,7 @@ pub fn option_pill(ui: &Ui, rect: Rect, id: egui::Id, label: &str, icon: Option<
     let resp = named(ui.interact(rect, id, Sense::click()), label);
     let t = theme::anim_bool(ui.ctx(), id.with("on"), on, 0.15);
     let lined = material::style().outlined();
-    let radius = if lined { round(shape::TILE) } else { egui::lerp(rect.height() / 2.0..=shape::TILE, t) };
+    let radius = if lined { round(shape::TILE) } else { egui::lerp(rect.height() / 2.0..=soft(shape::TILE), t) };
     let ink = if lined {
         // A lined look: every option is a card, and the one chosen is the tonal colour.
         plate(ui, rect, radius, theme::lerp_color(m.surface_container, m.secondary_container, t), Stack::None);
@@ -1375,7 +1397,7 @@ pub fn menu_item(ui: &mut Ui, label: &str, draw: impl FnOnce(&Ui, Pos2, Color32)
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), MENU_ITEM_H), Sense::click());
     let resp = named(resp, label);
     if resp.is_pointer_button_down_on() || resp.hovered() {
-        ui.painter().rect_filled(rect, shape::CHIP, m.on_surface.gamma_multiply(PRESSED));
+        ui.painter().rect_filled(rect, soft(shape::CHIP), m.on_surface.gamma_multiply(PRESSED));
     }
     draw(ui, pos2(rect.left() + 12.0 + 12.0, rect.center().y), m.on_surface_variant);
     let g = galley(ui, label, Type::BodyLarge, m.on_surface, rect.width() - 48.0 - 12.0);
@@ -1574,7 +1596,7 @@ pub fn song_tile(ui: &mut Ui, width: f32, t: &Track, o: &widgets::RowOpts, acts:
     let title = if o.current { m.primary } else { m.on_surface };
     two_lines(ui, left, rect.center().y, rect.right() - 12.0 - left, &t.title, Type::TitleSmall, title, &t.artist_line(), Type::BodySmall, m.on_surface_variant);
     if resp.is_pointer_button_down_on() {
-        ui.painter().rect_filled(rect, shape::TILE, m.on_surface.gamma_multiply(PRESSED));
+        ui.painter().rect_filled(rect, soft(shape::TILE), m.on_surface.gamma_multiply(PRESSED));
     }
     egui::Popup::context_menu(&resp).show(|ui| widgets::song_menu(ui, t, o.liked, o.remove, o.queue_move, acts));
     resp
@@ -1656,13 +1678,13 @@ pub fn hero_card(ui: &mut Ui, overline: &str, c: &Card, acts: &mut Vec<Action>) 
     }
 
     if resp.is_pointer_button_down_on() {
-        ui.painter().rect_filled(rect, shape::CARD, ink.gamma_multiply(PRESSED * 0.6));
+        ui.painter().rect_filled(rect, soft(shape::CARD), ink.gamma_multiply(PRESSED * 0.6));
     }
     let active = widgets::active_state(ui, &c.target);
     let playing = active == Some(true);
     let name = format!("{} {}", if playing { "Pause" } else { "Play" }, c.title);
     let glyph = if playing { glyphs::PAUSE } else { glyphs::PLAY };
-    let play = IconButton::new(glyph, &name).style(IconStyle::Filled).size(TOUCH).radius(shape::TILE).show_at(ui, g.play.center(), resp.id.with("play"));
+    let play = IconButton::new(glyph, &name).style(IconStyle::Filled).size(TOUCH).radius(soft(shape::TILE)).show_at(ui, g.play.center(), resp.id.with("play"));
     if play.clicked() {
         acts.push(match &c.target {
             _ if active.is_some() => Action::TogglePlay,

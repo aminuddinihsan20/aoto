@@ -406,11 +406,11 @@ fn lines_page(ui: &mut Ui, area: Rect, v: &LinesView, reveal: &mut Option<usize>
             let (rect, _) = ui.allocate_exact_size(vec2(width, (text.size().y + 24.0).max(BUTTON_H)), Sense::hover());
             let resp = named(ui.interact(rect, line_id(*line), Sense::click()), words);
             if on {
-                ui.painter().rect_filled(rect, shape::TILE, m.secondary_container);
+                ui.painter().rect_filled(rect, super::m3::soft(shape::TILE), m.secondary_container);
                 widgets::icon_at(ui, pos2(rect.right() - 22.0, rect.center().y), icon::CHECK, 18.0, ink);
             }
             if resp.is_pointer_button_down_on() {
-                ui.painter().rect_filled(rect, shape::TILE, ink.gamma_multiply(0.08));
+                ui.painter().rect_filled(rect, super::m3::soft(shape::TILE), ink.gamma_multiply(0.08));
             }
             // A right-to-left line starts from the right, as in the lyrics.
             let x = if crate::bidi::rtl_base(words) { rect.right() - 44.0 - text.size().x } else { rect.left() + 16.0 };
@@ -475,7 +475,7 @@ fn card_page(ui: &mut Ui, area: Rect, v: &CardView) -> Option<Ask> {
     match &v.preview {
         Preview::Picture(texture) => {
             let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            ui.painter().add(egui::epaint::RectShape::filled(g.card, CornerRadius::same(shape::CARD as u8), Color32::WHITE).with_texture(*texture, whole));
+            ui.painter().add(egui::epaint::RectShape::filled(g.card, CornerRadius::same(super::m3::soft(shape::CARD) as u8), Color32::WHITE).with_texture(*texture, whole));
         }
         Preview::Drawing => {
             super::m3::plate(ui, g.card, super::m3::round(shape::CARD), m.surface_container_high, super::m3::Stack::Card);
@@ -493,7 +493,7 @@ fn card_page(ui: &mut Ui, area: Rect, v: &CardView) -> Option<Ask> {
         Preview::StandIn { card, thumbs, tint } => stand_in(ui, g.card, card, thumbs, *tint),
     }
     if card.is_pointer_button_down_on() {
-        ui.painter().rect_filled(g.card, shape::CARD, m.on_surface.gamma_multiply(0.08));
+        ui.painter().rect_filled(g.card, super::m3::soft(shape::CARD), m.on_surface.gamma_multiply(0.08));
     }
     if card.clicked() {
         ask = Some(Ask::ChangeLines);
@@ -544,7 +544,7 @@ fn card_page(ui: &mut Ui, area: Rect, v: &CardView) -> Option<Ask> {
 fn stand_in(ui: &Ui, rect: Rect, card: &Card, thumbs: &[Thumb], tint: egui::TextureId) {
     let k = rect.width() / card.width as f32;
     let ink = Color32::WHITE;
-    paint_tint(ui, rect, shape::CARD, tint);
+    paint_tint(ui, rect, super::m3::soft(shape::CARD), tint);
     let painter = ui.painter().with_clip_rect(rect);
     let side = 92.0 * k;
     let size = card.sizes.first().copied().unwrap_or(96) as f32 * k;

@@ -580,7 +580,7 @@ pub(super) fn wifi_row(app: &mut App, ui: &mut Ui) {
         on = !on;
     }
     if row.is_pointer_button_down_on() {
-        ui.painter().rect_filled(r.expand2(vec2(8.0, 0.0)), shape::CARD_SMALL, m.on_surface.gamma_multiply(0.08));
+        ui.painter().rect_filled(r.expand2(vec2(8.0, 0.0)), super::m3::soft(shape::CARD_SMALL), m.on_surface.gamma_multiply(0.08));
     }
     let badge = pos2(r.left() + 20.0, r.center().y);
     ui.painter().circle_filled(badge, 20.0, m.secondary_container);
@@ -651,7 +651,7 @@ pub(super) fn on_their_way(app: &mut App, ui: &mut Ui) {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), job_height(whole, lines.len())), Sense::hover());
         let g = job_geom(rect, whole, lines.len());
         super::m3::plate(ui, rect, super::m3::round(shape::CARD), m.primary_container, super::m3::Stack::Card);
-        widgets::paint_cover(ui, g.cover, &job.thumbs, shape::TILE, 1.0);
+        widgets::paint_cover(ui, g.cover, &job.thumbs, super::m3::soft(shape::TILE), 1.0);
         m3::text(ui, g.text.min, &job.title, Type::TitleMedium.spec().weight(Weight::Bold), ink, g.text.width());
         for (i, line) in lines.iter().enumerate() {
             m3::text(ui, pos2(g.text.left(), g.text.top() + 24.0 + 20.0 * i as f32), line, Type::BodyMedium, ink.gamma_multiply(0.85), g.text.width());
@@ -670,7 +670,7 @@ pub(super) fn on_their_way(app: &mut App, ui: &mut Ui) {
             command = Some(Command::Cancel(job.id));
         }
         let (name, glyph, turn) = if job.paused { ("Resume download", glyphs::PLAY, Command::Resume(job.id)) } else { ("Pause download", glyphs::PAUSE, Command::Pause(job.id)) };
-        if m3::IconButton::new(glyph, name).style(m3::IconStyle::Filled).size(m3::TOUCH).radius(shape::TILE).show_at(ui, g.pause.center(), id.with("pause")).clicked() {
+        if m3::IconButton::new(glyph, name).style(m3::IconStyle::Filled).size(m3::TOUCH).radius(super::m3::soft(shape::TILE)).show_at(ui, g.pause.center(), id.with("pause")).clicked() {
             command = Some(turn);
         }
         ui.add_space(8.0);

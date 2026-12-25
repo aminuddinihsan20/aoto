@@ -170,7 +170,7 @@ fn contents(ui: &mut Ui, s: &Showing, slider: &mut Slider, now: f64) -> Option<A
     let (card, _) = ui.allocate_exact_size(vec2(w, 80.0), Sense::hover());
     super::m3::plate(ui, card, super::m3::round(shape::CARD), m.primary_container, super::m3::Stack::Card);
     let tile = Rect::from_center_size(pos2(card.left() + 16.0 + 24.0, card.center().y), vec2(48.0, 48.0));
-    ui.painter().rect_filled(tile, shape::TILE, m.primary);
+    ui.painter().rect_filled(tile, super::m3::soft(shape::TILE), m.primary);
     kind_icon(ui, tile.center(), 24.0, s.output.kind, m.on_primary);
     let text_left = tile.right() + 16.0;
     let text_right = card.right() - if s.playing { 16.0 + 24.0 + 12.0 } else { 20.0 };
@@ -184,7 +184,7 @@ fn contents(ui: &mut Ui, s: &Showing, slider: &mut Slider, now: f64) -> Option<A
         let (row, _) = ui.allocate_exact_size(vec2(w, 72.0), Sense::hover());
         let resp = named(ui.interact(row, switch_id(), Sense::click()), title);
         if resp.is_pointer_button_down_on() {
-            ui.painter().rect_filled(row, shape::CARD_SMALL, m.on_surface.gamma_multiply(0.1));
+            ui.painter().rect_filled(row, super::m3::soft(shape::CARD_SMALL), m.on_surface.gamma_multiply(0.1));
         }
         let lead = pos2(row.left() + 8.0 + 22.0, row.center().y);
         ui.painter().circle_filled(lead, 22.0, m.surface_container_highest);

@@ -309,7 +309,7 @@ fn account_card(app: &mut App, ui: &mut Ui) {
     let resp = named(resp, Category::Account.title());
     super::m3::plate(ui, rect, super::m3::round(shape::CARD), m.primary_container, super::m3::Stack::Card);
     if resp.is_pointer_button_down_on() {
-        ui.painter().rect_filled(rect, shape::CARD, m.on_primary_container.gamma_multiply(0.08));
+        ui.painter().rect_filled(rect, super::m3::soft(shape::CARD), m.on_primary_container.gamma_multiply(0.08));
     }
     let face = pos2(rect.left() + 18.0 + 22.0, rect.center().y);
     super::phone::cookie(ui, face, 23.0, m.primary);

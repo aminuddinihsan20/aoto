@@ -1130,7 +1130,9 @@ fn track_row_material(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action
     let hit = Rect::from_min_max(pos2(hit_left, rect.top()), pos2(more_at.x - m3::TOUCH / 2.0, rect.bottom()));
     let resp = named(ui.interact(hit, base.id.with("play"), Sense::click()), &t.title);
     let wash = rect.expand2(vec2(8.0, 0.0));
-    if o.current {
+    if material::style().capsules {
+        m3::row_capsule(ui, wash, o.current);
+    } else if o.current {
         m3::row_wash(ui, wash, m.surface_container);
     }
     if o.selected == Some(true) {
@@ -1138,11 +1140,11 @@ fn track_row_material(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action
         if material::style().outlined() {
             m3::row_wash(ui, wash, m.surface_container_high);
         } else {
-            ui.painter().rect_filled(wash, shape::CARD_SMALL, m.secondary_container.gamma_multiply(0.7));
+            ui.painter().rect_filled(wash, super::m3::soft(shape::CARD_SMALL), m.secondary_container.gamma_multiply(0.7));
         }
     }
     if resp.is_pointer_button_down_on() {
-        ui.painter().rect_filled(wash, shape::CARD_SMALL, m.on_surface.gamma_multiply(0.1));
+        ui.painter().rect_filled(wash, super::m3::soft(shape::CARD_SMALL), m.on_surface.gamma_multiply(0.1));
     }
     if let Some(on) = o.selected {
         let r = Rect::from_center_size(pos2(rect.left() + 12.0, cy), Vec2::splat(18.0));
@@ -1161,12 +1163,12 @@ fn track_row_material(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action
             ui.painter().galley(g.cover.center() - number.size() / 2.0, number, m.on_surface_variant);
         }
     } else {
-        paint_cover(ui, g.cover, &t.thumbs, shape::TILE_SMALL, 1.0);
+        paint_cover(ui, g.cover, &t.thumbs, super::m3::soft(shape::TILE_SMALL), 1.0);
         if o.pick && named(ui.interact(g.cover, base.id.with("cover"), Sense::click()), "Play").clicked() {
             acts.push(Action::Play(vec![t.clone()], 0));
         }
         if o.current {
-            ui.painter().rect_filled(g.cover, shape::TILE_SMALL, theme::shade(0.5));
+            ui.painter().rect_filled(g.cover, super::m3::soft(shape::TILE_SMALL), theme::shade(0.5));
             equalizer(ui, g.cover.shrink(15.0), o.time, o.playing, m.primary);
         }
     }
