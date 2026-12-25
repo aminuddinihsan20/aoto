@@ -327,7 +327,20 @@ impl App {
             }
             Resp::LyricsExtras { video_id, source, target, extras } => {
                 if self.shown().is_some_and(|t| t.id == video_id) {
-                    self.lyrics_extras = Some((video_id, source, target, extras));
+                    let asked = self.extras_asked.as_ref().is_some_and(|(v, s, t)| *v == video_id && *s == source && *t == target);
+                    // Incomplete (a service refused): asked again after a wait, a few times.
+                    if asked {
+                        let tries = self.extras_retry.map_or(0, |(_, tries)| tries);
+                        self.extras_retry = crate::translate::retry_after(tries, extras.complete).map(|wait| {
+                            log::info!("lyrics: translation incomplete for {video_id}; asking again in {wait} s");
+                            (now + wait, tries + 1)
+                        });
+                    }
+                    // A later, poorer answer doesn't take away what an earlier one brought.
+                    let poorer = self.lyrics_extras.as_ref().is_some_and(|(v, s, t, old)| *v == video_id && *s == source && *t == target && old.filled() > extras.filled());
+                    if !poorer {
+                        self.lyrics_extras = Some((video_id, source, target, extras));
+                    }
                 }
             }
             Resp::Art { key, art } => {

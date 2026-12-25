@@ -51,7 +51,7 @@ impl App {
 
     /// Ask for romanization/translation of the shown source once, when they're switched on
     /// and some line needs one the lyrics don't ship.
-    pub(super) fn request_lyric_extras(&mut self) {
+    pub(super) fn request_lyric_extras(&mut self, now: f64) {
         if !(self.show_roman || self.show_trans) {
             return;
         }
@@ -59,9 +59,13 @@ impl App {
         let Some((id, _)) = &self.lyrics else { return };
         let target = self.lyric_prefs.target.clone();
         let want = (id.clone(), l.provider.key().to_owned(), target.clone());
-        if self.extras_asked.as_ref() == Some(&want) {
-            return;
-        }
+        // Asked already: once more only when the answer was incomplete and its wait is
+        // over (the next wait is set when that answer comes).
+        let retry = match (self.extras_asked.as_ref() == Some(&want), self.extras_retry) {
+            (true, Some((at, tries))) if now >= at => Some((f64::INFINITY, tries)),
+            (true, _) => return,
+            (false, _) => None,
+        };
         let needs = l.lines.iter().any(|x| {
             !x.instrumental
                 && !x.text.trim().is_empty()
@@ -76,6 +80,7 @@ impl App {
             target,
         });
         self.extras_asked = Some(want);
+        self.extras_retry = retry;
         if let Some(r) = req {
             self.backend.request(r);
         }
@@ -362,6 +367,7 @@ impl App {
         self.lyrics = None;
         self.lyrics_extras = None;
         self.extras_asked = None;
+        self.extras_retry = None;
         self.lyric_view.reset();
         self.backend.request(Req::Lyrics(playing));
         self.segments = None;

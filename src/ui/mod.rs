@@ -587,6 +587,9 @@ pub struct App {
     lyrics_extras: Option<(String, String, String, crate::translate::Extras)>,
     /// The extras last asked for, so each is requested once.
     extras_asked: Option<(String, String, String)>,
+    /// The translation asked for came back incomplete (a service refused): when to ask
+    /// again (seconds since the app started), and how many times that has been done.
+    extras_retry: Option<(f64, usize)>,
     show_roman: bool,
     show_trans: bool,
     lyric_prefs: lyric_prefs::Prefs,
@@ -974,6 +977,7 @@ impl App {
             lyrics: None,
             lyrics_extras: None,
             extras_asked: None,
+            extras_retry: None,
             show_roman: get("show_roman").is_none_or(|v| v == "1"),
             show_trans: get("show_trans").is_none_or(|v| v == "1"),
             lyric_prefs: lyric_prefs::Prefs::load(&get),
@@ -1427,7 +1431,7 @@ impl eframe::App for App {
         if let Some(m) = &mut self.media {
             m.set_playing(playing);
         }
-        self.request_lyric_extras();
+        self.request_lyric_extras(now);
         // Upload: files from the picker, or dropped onto the window.
         let mut files = self.picked_uploads.lock().unwrap().take().unwrap_or_default();
         files.extend(ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>()));

@@ -25,6 +25,32 @@ const BATCH_SEPARATOR: &str = "\n\n;\n\n";
 pub struct Extras {
     pub roman: Vec<Option<String>>,
     pub trans: Vec<Option<String>>,
+    /// Everything asked for was answered. False: a service refused or was out of reach
+    /// (they limit how often they are asked), so what is missing may come at another try.
+    /// Only a complete answer is kept on disk, so one read back from there is complete.
+    #[serde(default = "complete")]
+    pub complete: bool,
+}
+
+fn complete() -> bool {
+    true
+}
+
+impl Extras {
+    /// How many lines have a translation, and how many a romanization.
+    pub fn filled(&self) -> usize {
+        self.trans.iter().flatten().count() + self.roman.iter().flatten().count()
+    }
+}
+
+/// The waits before asking again for a translation that came back incomplete (seconds):
+/// the services' limits pass in about this long. After the last, the song stays as it is.
+pub const RETRY_AFTER: [f64; 3] = [12.0, 40.0, 120.0];
+
+/// How long to wait before asking again, after an answer that was `complete` or not and
+/// `tries` askings-again so far. `None`: no more asking (it is complete, or it was tried enough).
+pub fn retry_after(tries: usize, complete: bool) -> Option<f64> {
+    if complete { None } else { RETRY_AFTER.get(tries).copied() }
 }
 
 pub struct Client {
@@ -59,6 +85,8 @@ impl Client {
         let mut roman: Vec<Option<String>> = vec![None; uniq.len()];
         let mut trans: Vec<Option<String>> = vec![None; uniq.len()];
         let mut complete = true;
+        // Unison refusing matters only when Google isn't asked for the rest (see below).
+        let mut unison_failed = false;
 
         match self.unison(&uniq, lang, target).await {
             Ok(rows) => {
@@ -71,7 +99,10 @@ impl Client {
                     }
                 }
             }
-            Err(e) => log::info!("unison translate: {e:#}"),
+            Err(e) => {
+                unison_failed = true;
+                log::info!("unison translate: {e:#}");
+            }
         }
 
         // Google for the rest.
@@ -108,10 +139,13 @@ impl Client {
                     log::warn!("translation failed: {e:#}");
                 }
             }
+        } else if !need_trans.is_empty() && unison_failed {
+            // Nobody was asked after all: not an answer to keep.
+            complete = false;
         }
 
         let pick = |table: &[Option<String>], l: &str| uniq.iter().position(|u| *u == l.trim()).and_then(|i| table[i].clone());
-        let e = Extras { roman: lines.iter().map(|l| pick(&roman, l)).collect(), trans: lines.iter().map(|l| pick(&trans, l)).collect() };
+        let e = Extras { roman: lines.iter().map(|l| pick(&roman, l)).collect(), trans: lines.iter().map(|l| pick(&trans, l)).collect(), complete };
         if complete {
             let _ = std::fs::create_dir_all(&self.dir);
             let _ = std::fs::write(&file, serde_json::to_vec(&e).unwrap_or_default());
@@ -143,10 +177,14 @@ impl Client {
         for (url, client) in ENDPOINTS {
             let mut q = vec![("client", client)];
             q.extend_from_slice(query);
-            let resp = self.http.post(url).query(&q).form(&[("q", text)]).timeout(Duration::from_secs(15)).send().await?;
-            match resp.error_for_status() {
-                Ok(r) => return Ok(r.json().await?),
-                Err(e) => last = Some(e),
+            // Whatever goes wrong with one (refused, or never reached), the other is tried.
+            let answer = async { self.http.post(url).query(&q).form(&[("q", text)]).timeout(Duration::from_secs(15)).send().await?.error_for_status()?.json::<Value>().await }.await;
+            match answer {
+                Ok(v) => return Ok(v),
+                Err(e) => {
+                    log::info!("google translate ({client}): {e:#}");
+                    last = Some(e);
+                }
             }
         }
         Err(last.expect("at least one endpoint").into())
@@ -255,4 +293,62 @@ pub fn script_language(s: &str) -> Option<&'static str> {
 /// Whether a line has letters outside the Latin script (kana, hangul, Cyrillic, ...).
 pub fn non_latin(s: &str) -> bool {
     s.chars().any(|c| c.is_alphabetic() && !matches!(c as u32, 0..=0x024F | 0x1E00..=0x1EFF | 0x2C60..=0x2C7F | 0xA720..=0xA7FF | 0xFF21..=0xFF5A))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_kept_on_disk_before_is_a_complete_one() {
+        let old: Extras = serde_json::from_str(r#"{"roman":[null,"a"],"trans":["b",null]}"#).unwrap();
+        assert!(old.complete);
+        assert_eq!(old.filled(), 2);
+        let partial = Extras { roman: vec![None], trans: vec![None], complete: false };
+        let back: Extras = serde_json::from_slice(&serde_json::to_vec(&partial).unwrap()).unwrap();
+        assert!(!back.complete && back.filled() == 0);
+    }
+
+    #[test]
+    fn asking_again_waits_longer_each_time() {
+        assert!(RETRY_AFTER.windows(2).all(|w| w[0] < w[1]));
+        assert!(RETRY_AFTER[0] >= 10.0, "not at once: a limit that was just hit is still on");
+    }
+
+    #[test]
+    fn only_an_incomplete_answer_is_asked_for_again_and_not_forever() {
+        assert_eq!(retry_after(0, true), None, "complete: nothing more to ask");
+        assert_eq!(retry_after(0, false), Some(RETRY_AFTER[0]));
+        assert_eq!(retry_after(2, false), Some(RETRY_AFTER[2]));
+        assert_eq!(retry_after(RETRY_AFTER.len(), false), None, "tried enough: the song stays as it is");
+    }
+
+    /// The services as the app reaches them, with made-up lines: who answers what.
+    /// `cargo test --lib live_translation_services -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_translation_services() {
+        let dir = std::env::temp_dir().join(format!("aoto-test-translate-{}", std::process::id()));
+        let client = Client::new(crate::proxy::http(), &dir);
+        let cases: [(&str, Option<&str>, &str, &[&str]); 4] = [
+            ("id -> en", None, "en", &["Aku menunggu bintang di langit malam", "Kamu mencari hujan di bulan Desember", "Jangan pergi dariku"]),
+            ("id -> en (said to be id)", Some("id"), "en", &["Aku menunggu bintang di langit malam", "Kamu mencari hujan di bulan Desember", "Jangan pergi dariku"]),
+            ("en -> id", Some("en"), "id", &["I wait for the stars in the night sky", "You look for the rain in December", "Do not leave me"]),
+            ("ja -> en", Some("ja"), "en", &["毎晩あなたが恋しい", "行かないで", "雨がこの街に降る"]),
+        ];
+        for (name, lang, target, lines) in cases {
+            match client.unison(lines, lang, target).await {
+                Ok(rows) => println!("{name}: unison {:?}", rows.iter().map(|(t, _)| t.clone().unwrap_or_else(|| "-".into())).collect::<Vec<_>>()),
+                Err(e) => println!("{name}: unison FAILED: {e:#}"),
+            }
+            match client.translate(lines, target).await {
+                Ok(out) => println!("{name}: google {:?}", out.iter().map(|t| t.clone().unwrap_or_else(|| "-".into())).collect::<Vec<_>>()),
+                Err(e) => println!("{name}: google FAILED: {e:#}"),
+            }
+            let owned: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
+            let all = client.extras(&format!("case_{}", name.len()), &owned, lang, target).await;
+            println!("{name}: shown {:?}", all.map(|e| e.trans.iter().map(|t| t.clone().unwrap_or_else(|| "-".into())).collect::<Vec<_>>()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
