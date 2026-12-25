@@ -372,6 +372,25 @@ pub fn finish_login(answer: Result<String, String>) {
     }
 }
 
+/// The phone's own mode: 0 not told yet, 1 dark, 2 light.
+static SYSTEM_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Android: the phone is in its light mode, or its dark one (the window library doesn't say).
+pub fn set_system_light(light: bool) {
+    let mode = if light { 2 } else { 1 };
+    if SYSTEM_MODE.swap(mode, Ordering::Relaxed) != mode {
+        wake_ui();
+    }
+}
+
+/// Whether the phone is in its light mode; `None` until it said, and off Android.
+pub fn system_light() -> Option<bool> {
+    match SYSTEM_MODE.load(Ordering::Relaxed) {
+        0 => None,
+        mode => Some(mode == 2),
+    }
+}
+
 static BACKGROUND: AtomicBool = AtomicBool::new(false);
 
 /// Android: the activity left the screen (stopped) or came back. While it is away the
@@ -690,6 +709,16 @@ impl LocalFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_phones_mode_is_what_it_last_said() {
+        assert_eq!(system_light(), None, "nothing said: the desktop's own ways are asked");
+        set_system_light(true);
+        assert_eq!(system_light(), Some(true));
+        set_system_light(false);
+        assert_eq!(system_light(), Some(false));
+        SYSTEM_MODE.store(0, Ordering::Relaxed);
+    }
 
     #[test]
     fn a_panic_is_kept_as_one_line_whatever_it_says() {

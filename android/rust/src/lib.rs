@@ -112,6 +112,12 @@ extern "system" fn Java_io_github_aminuddinihsan20_aoto_MainActivity_nativeSetBa
     aoto::platform::set_background(away != 0);
 }
 
+/// The phone's light or dark mode, at the start and whenever it changes.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_aminuddinihsan20_aoto_MainActivity_nativeSystemLight(_env: Jni, _class: Jni, light: u8) {
+    aoto::platform::set_system_light(light != 0);
+}
+
 fn now_playing_string(env: &jni::JNIEnv) -> jni::sys::jstring {
     env.new_string(aoto::platform::now_playing_line()).map_or(std::ptr::null_mut(), |s| s.into_raw())
 }

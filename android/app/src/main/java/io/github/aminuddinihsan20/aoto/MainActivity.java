@@ -57,6 +57,22 @@ public class MainActivity extends GameActivity {
         return appRunning;
     }
 
+    /** Whether the phone is in its light mode: what "System" in Settings, Appearance follows. */
+    private static native void nativeSystemLight(boolean light);
+
+    /** What was last told: 1 light, 0 dark, -1 nothing yet. */
+    private int toldLight = -1;
+
+    /** Tell the app the phone's mode, when it is not what it was told last. */
+    private void tellMode() {
+        int night = getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        int light = night == android.content.res.Configuration.UI_MODE_NIGHT_YES ? 0 : 1;
+        if (light != toldLight) {
+            toldLight = light;
+            nativeSystemLight(light == 1);
+        }
+    }
+
     /** The next job the app asks of Java ("id kind arg" joined by U+001F), or empty. */
     private static native String nativeTakeCall();
 
@@ -108,6 +124,7 @@ public class MainActivity extends GameActivity {
         main.post(new Runnable() {
             @Override
             public void run() {
+                tellMode();
                 String now = nativeNowPlaying();
                 boolean loaded = now != null && !now.isEmpty();
                 // Fields are joined by U+001F; the fourth says whether it plays.

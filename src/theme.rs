@@ -172,7 +172,7 @@ impl Appearance {
         match self {
             Self::Light => true,
             Self::Dark => false,
-            Self::System => system_light().unwrap_or_else(|| ctx.system_theme() == Some(egui::Theme::Light)),
+            Self::System => crate::platform::system_light().or_else(system_light).unwrap_or_else(|| ctx.system_theme() == Some(egui::Theme::Light)),
         }
     }
 }
