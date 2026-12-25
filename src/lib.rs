@@ -25,6 +25,7 @@ mod downloads;
 mod eq;
 mod flac_tags;
 mod hires;
+mod home_layout;
 mod images;
 mod jam;
 mod innertube;
