@@ -6,6 +6,7 @@
 mod account;
 mod actions;
 mod auto;
+mod best_part;
 mod collections;
 mod dev;
 mod dialogs;
@@ -514,6 +515,9 @@ pub struct App {
     /// supplied it, with the generation it belongs to.
     audio_info: Option<(u64, crate::hires::Info)>,
     show_nerd_stats: bool,
+    /// Now Playing offers a button that skips to the song's best part (Settings › Appearance).
+    show_best_part: bool,
+    best_part: best_part::State,
     stream_stats: Option<(u64, crate::stream::Stats)>,
     upgrading_quality: bool,
     /// The player's "Upgrade quality" was pressed and no hi-res stream has answered yet:
@@ -947,6 +951,8 @@ impl App {
             sync_checked: None,
             audio_info: None,
             show_nerd_stats,
+            show_best_part: get("show_best_part").is_none_or(|v| v == "1"),
+            best_part: Default::default(),
             stream_stats: None,
             upgrading_quality: false,
             upgrade_asked: false,
@@ -1942,6 +1948,7 @@ impl eframe::App for App {
         storage.set_string("quality_wifi", self.quality.wifi.code().to_owned());
         storage.set_string("quality_mobile", self.quality.mobile.code().to_owned());
         storage.set_string("show_nerd_stats", b(self.show_nerd_stats));
+        storage.set_string("show_best_part", b(self.show_best_part));
         storage.set_string("disable_direct_stream", b(self.disable_direct_stream));
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("crossfade", b(self.crossfade));

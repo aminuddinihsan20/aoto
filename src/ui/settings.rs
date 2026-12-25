@@ -140,6 +140,7 @@ pub enum Row {
     AnimatedBackground,
     PulseWithMusic,
     AnimatedArtwork,
+    BestPart,
     StatsForNerds,
     SignatureService,
     ListeningStats,
@@ -154,7 +155,7 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Row; 57] = [
+    pub const ALL: [Row; 58] = [
         Row::Account,
         Row::Channel,
         Row::ListenTogether,
@@ -201,6 +202,7 @@ impl Row {
         Row::AnimatedBackground,
         Row::PulseWithMusic,
         Row::AnimatedArtwork,
+        Row::BestPart,
         Row::StatsForNerds,
         Row::SignatureService,
         Row::ListeningStats,
@@ -218,9 +220,10 @@ impl Row {
     /// and leaves the loudness to the system's volume (`platform::app_volume`), so the
     /// switch would change nothing there.
     pub fn shown(self, phone: bool) -> bool {
-        // Why the app closed is the phone's to tell (Android keeps the record), and only a
-        // phone hears of a Bluetooth device connecting: a phone only.
-        !(phone && self == Row::LogVolume) && (phone || !matches!(self, Row::Closings | Row::ResumeOnBluetooth))
+        // Why the app closed is the phone's to tell (Android keeps the record), only a
+        // phone hears of a Bluetooth device connecting, and the Best part button is on the
+        // phone's Now Playing: a phone only.
+        !(phone && self == Row::LogVolume) && (phone || !matches!(self, Row::Closings | Row::ResumeOnBluetooth | Row::BestPart))
     }
 
     /// Where the row lives: its category, and the group of that category's page it is
@@ -241,7 +244,7 @@ impl Row {
             Row::LyricsSources => (C::Lyrics, "Sources"),
             Row::Look | Row::AppIcon | Row::Navigation | Row::Mode | Row::PureBlack => (C::Appearance, "Theme"),
             Row::AnimatedBackground | Row::PulseWithMusic | Row::AnimatedArtwork => (C::Appearance, "Motion"),
-            Row::StatsForNerds => (C::Appearance, "More"),
+            Row::BestPart | Row::StatsForNerds => (C::Appearance, "More"),
             Row::SignatureService => (C::Appearance, "Artist pages"),
             Row::ListeningStats => (C::Stats, ""),
             Row::LastFm | Row::ListenBrainz => (C::Connections, ""),
@@ -433,7 +436,7 @@ mod tests {
         assert_eq!(rows(C::Sound), [Row::Equalizer, Row::SpatialAudio, Row::SpatialStrength, Row::Normalize, Row::QualityWifi, Row::QualityMobile, Row::HiRes, Row::Lossless, Row::PreferAtmos, Row::DisableDirect, Row::PlaySongs]);
         assert_eq!(rows(C::Downloads), [Row::LosslessDownloads, Row::LyricsInFiles, Row::SyncPlaylists, Row::DownloadFolder]);
         assert_eq!(rows(C::Lyrics), [Row::Romanization, Row::Translation, Row::TranslateInto, Row::TranslateOtherwise, Row::TextSize, Row::TimingOffset, Row::WordTrim, Row::LineTrim, Row::LyricsSources]);
-        assert_eq!(rows(C::Appearance), [Row::Look, Row::AppIcon, Row::Navigation, Row::Mode, Row::PureBlack, Row::AnimatedBackground, Row::PulseWithMusic, Row::AnimatedArtwork, Row::StatsForNerds, Row::SignatureService]);
+        assert_eq!(rows(C::Appearance), [Row::Look, Row::AppIcon, Row::Navigation, Row::Mode, Row::PureBlack, Row::AnimatedBackground, Row::PulseWithMusic, Row::AnimatedArtwork, Row::BestPart, Row::StatsForNerds, Row::SignatureService]);
         assert_eq!(rows(C::Stats), [Row::ListeningStats]);
         assert_eq!(rows(C::Connections), [Row::LastFm, Row::ListenBrainz]);
         assert_eq!(rows(C::Transfer), [Row::TransferFromSpotify, Row::SpotifyAccount]);
@@ -444,13 +447,15 @@ mod tests {
     fn the_logarithmic_volume_is_a_desktop_setting() {
         assert!(Row::LogVolume.shown(false), "the desktop keeps it");
         assert!(!Row::LogVolume.shown(true), "a phone plays at full, so it would change nothing");
-        for row in Row::ALL.into_iter().filter(|r| ![Row::LogVolume, Row::Closings, Row::ResumeOnBluetooth].contains(r)) {
+        for row in Row::ALL.into_iter().filter(|r| ![Row::LogVolume, Row::Closings, Row::ResumeOnBluetooth, Row::BestPart].contains(r)) {
             assert!(row.shown(true) && row.shown(false), "{row:?} stays on both");
         }
         // Why the app closed is the phone's to tell: Android keeps that record.
         assert!(Row::Closings.shown(true) && !Row::Closings.shown(false));
         // Only a phone hears of a Bluetooth device connecting (AudioOutput.java).
         assert!(Row::ResumeOnBluetooth.shown(true) && !Row::ResumeOnBluetooth.shown(false));
+        // The Best part button is on the phone's Now Playing, so its switch is the phone's.
+        assert!(Row::BestPart.shown(true) && !Row::BestPart.shown(false));
         assert!(Row::LogVolume.place().0 == Category::Sound && !Category::Sound.rows().any(|r| r == Row::LogVolume), "and it is on no phone page");
     }
 

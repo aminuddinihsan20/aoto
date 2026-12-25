@@ -326,6 +326,10 @@ impl App {
                     self.segments = Some((video_id, segments));
                 }
             }
+            Resp::BestPart { video_id, heat } => {
+                log::info!("best part: {video_id} has {}", if heat.is_some() { "a replay curve" } else { "no replay curve" });
+                self.best_part.learn(video_id, heat);
+            }
             Resp::LyricsExtras { video_id, source, target, extras } => {
                 if self.shown().is_some_and(|t| t.id == video_id) {
                     let asked = self.extras_asked.as_ref().is_some_and(|(v, s, t)| *v == video_id && *s == source && *t == target);

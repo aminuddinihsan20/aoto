@@ -3415,6 +3415,11 @@ pub(super) fn settings_row(app: &mut App, ui: &mut Ui, row: Row) {
                 }
             });
         }
+        Row::BestPart => {
+            setting_row(ui, "Best part button", Some("A button at the foot of the cover in Now Playing that skips to the part of the song people replay most on YouTube, or to its chorus. Songs without one don't show it."), |ui| {
+                toggle(ui, &mut app.show_best_part, "Best part button");
+            });
+        }
         Row::StatsForNerds => {
             setting_row(ui, "Stats for nerds", Some("Show the codec, sample rate and bitrate of what's playing at the foot of the cover in Now Playing, whatever the source."), |ui| {
                 toggle(ui, &mut app.show_nerd_stats, "Stats for nerds");

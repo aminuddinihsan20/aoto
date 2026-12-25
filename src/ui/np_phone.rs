@@ -7,7 +7,7 @@
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 use super::widgets::{self, named};
-use super::{Action, App, NpTab, Repeat, Target, glyphs, m3, np_motion, nowplaying, playon, sleep};
+use super::{Action, App, NpTab, Repeat, Target, best_part, glyphs, m3, np_motion, nowplaying, playon, sleep};
 use crate::material::{self, Type, Weight, shape};
 use crate::model::Track;
 use crate::platform::Insets;
@@ -509,6 +509,7 @@ fn art_view(app: &mut App, ui: &mut Ui, screen: Rect, insets: Insets, track: &Tr
     if app.mix_hold().is_none() {
         nowplaying::nerd_stats(app, ui, g.art, false);
     }
+    best_part::show(app, ui, g.art, heard);
 
     // The title over the artists (each opens their page, and so does the album after
     // the dash), and the like button.

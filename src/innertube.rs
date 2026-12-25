@@ -71,6 +71,36 @@ pub async fn album_queue(http: &reqwest::Client, playlist_id: &str) -> anyhow::R
         .await?)
 }
 
+/// youtube.com's own `next` answer for a video, asked as the plain WEB client: only its
+/// watch page carries the "Most replayed" heat markers (`best_part::parse_heatmap`);
+/// YouTube Music's `next` leaves them out.
+///
+/// Anonymous on purpose: no cookie, no visitor id. Which part of a song the world
+/// replays is not something the listener's account has a say in, and asking under it
+/// would tie a watch-page visit to them for every song they open the player on.
+/// `next` is lenient about an old client version.
+pub async fn watch_next(http: &reqwest::Client, video_id: &str) -> anyhow::Result<Value> {
+    const VERSION: &str = "2.20260708.00.00";
+    let body = json!({
+        "context": {"client": {"clientName": "WEB", "clientVersion": VERSION, "hl": "en", "gl": "US"}},
+        "videoId": video_id,
+    });
+    Ok(http
+        .post("https://www.youtube.com/youtubei/v1/next?prettyPrint=false")
+        .header("User-Agent", UA)
+        .header("X-YouTube-Client-Name", "1")
+        .header("X-YouTube-Client-Version", VERSION)
+        .header("Origin", "https://www.youtube.com")
+        .header("Referer", "https://www.youtube.com/")
+        .timeout(std::time::Duration::from_secs(8))
+        .json(&body)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?)
+}
+
 /// `opus`: Opus (itag 251, about 130-160 kbps) when the song has it, else AAC.
 pub async fn audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str, opus: bool) -> anyhow::Result<Stream> {
     audio_stream_at(http, video_id, visitor_data, opus, crate::quality::Quality::High).await
@@ -180,6 +210,23 @@ mod tests {
         assert_eq!(pick_format(&f, Quality::High, true).unwrap().0, 140, "251 has no url: as before, 140 plays");
         let no_size = vec![json!({"itag": 140, "url": "https://x/140"})];
         assert!(pick_format(&no_size, Quality::Normal, true).is_none());
+    }
+
+    /// Real videos, asked about as the button does (no account, no visitor id): whether
+    /// the heat markers arrive, and where each one's best part comes out.
+    /// `cargo test --lib live_replay_curves -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_replay_curves() {
+        let http = reqwest::Client::new();
+        // A music video, and two album tracks (the uploads YouTube Music plays as songs).
+        for id in ["dQw4w9WgXcQ", "lYBUbBu4W08", "J7p4bzqLvCw"] {
+            let answer = watch_next(&http, id).await.unwrap();
+            let heat = crate::best_part::parse_heatmap(&answer);
+            let start = heat.as_ref().and_then(|h| crate::best_part::peak_ms(h, 0));
+            println!("{id}: {:?} markers of {:?} ms, best part at {start:?} ms", heat.as_ref().map(|h| h.intensity.len()), heat.as_ref().map(|h| h.segment_ms));
+            assert!(heat.is_some(), "{id}: a video this watched has a curve");
+        }
     }
 
     /// A real song at each quality: which stream comes back, its size, and that it

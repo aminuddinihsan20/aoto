@@ -57,6 +57,8 @@ pub enum Req {
     Lyrics(Track),
     /// SponsorBlock's parts of a video to skip.
     Segments { video_id: String },
+    /// YouTube's "Most replayed" curve for a video, for Now Playing's Best part button.
+    BestPart { video_id: String },
     /// Romanization and translation for the lyric lines of one source.
     LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String, other: Option<String> },
     /// Process cover art for the background; `key` is echoed back.
@@ -130,6 +132,7 @@ impl Req {
             Req::Download { .. } => "Download",
             Req::Lyrics(_) => "Lyrics",
             Req::Segments { .. } => "SponsorBlock",
+            Req::BestPart { .. } => "Best part",
             Req::LyricsExtras { .. } => "Translation",
             Req::Art { .. } => "Art",
             Req::AppleArtist { .. } => "Apple artist",
@@ -159,7 +162,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::Art { .. } | Req::AppleArtist { .. } | Req::AppleCover { .. } | Req::ArtistSignature { .. } | Req::CheckHiResSource { .. } | Req::SyncPlaylist { .. } | Req::Prefetch { .. } | Req::Standby { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::LyricsExtras { .. })
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::Art { .. } | Req::AppleArtist { .. } | Req::AppleCover { .. } | Req::ArtistSignature { .. } | Req::CheckHiResSource { .. } | Req::SyncPlaylist { .. } | Req::Prefetch { .. } | Req::Standby { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::BestPart { .. } | Req::LyricsExtras { .. })
     }
 }
 
@@ -304,6 +307,9 @@ pub enum Resp {
     /// Every source's lyrics for a song (empty when nobody has them).
     Lyrics { video_id: String, lyrics: LyricsSet },
     Segments { video_id: String, segments: Vec<crate::sponsorblock::Segment> },
+    /// A video's replay curve (`None`: YouTube charts none for it). Only an answer is
+    /// sent: a request that failed says nothing about the video.
+    BestPart { video_id: String, heat: Option<crate::best_part::Heatmap> },
     /// Romanization/translation for one source's lines, arriving after them.
     LyricsExtras { video_id: String, source: String, target: String, extras: crate::translate::Extras },
     Art { key: String, art: Art },
@@ -784,6 +790,10 @@ impl Backend {
                 Req::Segments { video_id } => {
                     let segments = crate::sponsorblock::segments(&self.http(), &video_id).await?;
                     Resp::Segments { video_id, segments }
+                }
+                Req::BestPart { video_id } => {
+                    let answer = innertube::watch_next(&self.http(), &video_id).await?;
+                    Resp::BestPart { heat: crate::best_part::parse_heatmap(&answer), video_id }
                 }
                 Req::LyricsExtras { video_id, source, lines, lang, target, other } => {
                     let key = format!("{video_id}_{source}");
