@@ -70,12 +70,12 @@ final class AudioOutput {
         audio.registerAudioDeviceCallback(new AudioDeviceCallback() {
             @Override
             public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
-                report();
+                changed();
             }
 
             @Override
             public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
-                report();
+                changed();
             }
         }, main);
         // Another of the connected devices picked (in the output switcher): none is added or removed then.
@@ -84,12 +84,12 @@ final class AudioOutput {
             router.addCallback(MediaRouter.ROUTE_TYPE_LIVE_AUDIO, new MediaRouter.SimpleCallback() {
                 @Override
                 public void onRouteSelected(MediaRouter r, int type, MediaRouter.RouteInfo info) {
-                    report();
+                    changed();
                 }
 
                 @Override
                 public void onRouteChanged(MediaRouter r, MediaRouter.RouteInfo info) {
-                    report();
+                    changed();
                 }
             });
         }
@@ -121,12 +121,33 @@ final class AudioOutput {
         CharSequence product = device == null ? null : device.getProductName();
         String name = OutputLogic.name(kind, product == null ? null : product.toString(), Build.MODEL);
         int[] steps = OutputLogic.steps(audio.getStreamVolume(AudioManager.STREAM_MUSIC), minVolume(), audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC), audio.isVolumeFixed());
-        String line = OutputLogic.line(kind, name, steps[0], steps[1], offer);
+        String line = OutputLogic.line(kind, name, steps[0], steps[1], offer, OutputLogic.delay(reportedDelay(), kind));
         // The volume broadcast comes for every stream: the app hears only of a change.
         if (!line.equals(last)) {
             last = line;
             nativeOutput(line);
         }
+    }
+
+    /**
+     * What Android says its music output takes to play what it is given, in ms; -1 when
+     * it doesn't say. Not a public method, but one players have read for years (a
+     * Bluetooth link's delay is in it): without it the lyrics run ahead of the sound.
+     */
+    @android.annotation.SuppressLint({"DiscouragedPrivateApi", "PrivateApi"})
+    private static int reportedDelay() {
+        try {
+            Object ms = AudioManager.class.getMethod("getOutputLatency", int.class).invoke(audio, AudioManager.STREAM_MUSIC);
+            return ms instanceof Integer ? (Integer) ms : -1;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return -1;
+        }
+    }
+
+    /** The output changed: report now, and again once the new route has settled (its delay is known only then). */
+    private static void changed() {
+        report();
+        new Handler(Looper.getMainLooper()).postDelayed(AudioOutput::report, 1500);
     }
 
     /** The device music plays through: Android 13 says; before, the one its rules prefer of those connected. */

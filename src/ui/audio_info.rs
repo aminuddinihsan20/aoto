@@ -40,6 +40,8 @@ pub(super) struct Facts<'a> {
     /// The samples handed over: their bits and whether they are floats.
     pub output_format: Option<(u32, bool)>,
     pub buffer_ms: Option<u32>,
+    /// What the phone says its output takes to play the sound (ms); 0 when it says nothing.
+    pub device_delay_ms: u32,
     /// The system behind the output brings the sound to the device's rate itself (a
     /// phone): the rate stated is the one handed over, not always the device's.
     pub system_converts: bool,
@@ -206,6 +208,9 @@ pub(super) fn stages(f: &Facts) -> Vec<Stage> {
         device.push("Codec: the phone picks it (LDAC, aptX, AAC or SBC, as set in its Bluetooth settings). It works as usual; Aoto just can't read which one is in use".to_owned());
     }
     device.extend(f.output_note.map(str::to_owned));
+    if f.device_delay_ms > 0 {
+        device.push(format!("Takes about {} ms to play, as the phone states it. The lyrics wait for it", f.device_delay_ms));
+    }
 
     // What all of that comes to: is what is handed to the output still what the file holds?
     let changed = changes(f);
@@ -282,6 +287,7 @@ pub(super) fn sheet(app: &mut App, ctx: &egui::Context) {
             output_rate: status.output_rate(),
             output_format: status.output_format(),
             buffer_ms: status.output_buffer_ms(),
+            device_delay_ms: crate::playon::output_delay_ms(),
             system_converts: cfg!(target_os = "android"),
             latency_ms: status.latency().as_millis() as u32,
             device,
@@ -359,6 +365,7 @@ mod tests {
             output_rate: 48_000,
             output_format: Some((32, true)),
             buffer_ms: Some(46),
+            device_delay_ms: 0,
             system_converts: false,
             latency_ms: 56,
             device: "Wired".into(),
@@ -466,6 +473,14 @@ mod tests {
         let st = stages(&Facts { system_converts: true, ..plain(&s) });
         assert_eq!(lines(&st, "Output").last().unwrap(), "Opened at the song's own rate. If the device runs at another, Android converts it on the way there");
         assert_eq!(lines(&stages(&plain(&s)), "Output").len(), 3);
+    }
+
+    #[test]
+    fn a_device_that_takes_its_time_says_how_long() {
+        let s = flac();
+        let st = stages(&Facts { device: "Bluetooth \u{b7} Buds".into(), bluetooth: true, device_delay_ms: 240, ..plain(&s) });
+        assert_eq!(lines(&st, "Output device").last().unwrap(), "Takes about 240 ms to play, as the phone states it. The lyrics wait for it");
+        assert_eq!(lines(&stages(&plain(&s)), "Output device"), ["Wired"], "nothing stated: nothing said");
     }
 
     #[test]

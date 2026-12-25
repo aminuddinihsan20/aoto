@@ -29,6 +29,7 @@ public final class OutputLogicTest {
 
     public static void main(String[] args) {
         Runnable[] tests = {
+            OutputLogicTest::the_outputs_delay_is_androids_figure_or_a_usual_one_for_bluetooth,
             OutputLogicTest::every_device_type_is_one_of_the_kinds_the_app_names,
             OutputLogicTest::bluetooth_wins_over_a_wire_and_a_wire_over_the_speaker,
             OutputLogicTest::a_hearing_aid_wins_over_everything,
@@ -168,8 +169,19 @@ public final class OutputLogicTest {
     }
 
     private static void the_report_is_one_line_a_name_cannot_break() {
-        same("bluetooth", "1\u001fPixel Buds Pro\u001f7\u001f15\u001f1", OutputLogic.line(BLUETOOTH, "Pixel Buds Pro", 7, 15, OFFER_SWITCHER));
-        same("a name with the separator", "1\u001fa b c\u001f0\u001f0\u001f2", OutputLogic.line(BLUETOOTH, "a\u001fb\nc", 0, 0, OFFER_BLUETOOTH));
+        same("bluetooth", "1\u001fPixel Buds Pro\u001f7\u001f15\u001f1\u001f180", OutputLogic.line(BLUETOOTH, "Pixel Buds Pro", 7, 15, OFFER_SWITCHER, 180));
+        same("a name with the separator", "1\u001fa b c\u001f0\u001f0\u001f2\u001f0", OutputLogic.line(BLUETOOTH, "a\u001fb\nc", 0, 0, OFFER_BLUETOOTH, 0));
+    }
+
+    private static void the_outputs_delay_is_androids_figure_or_a_usual_one_for_bluetooth() {
+        same("what Android says, to the nearest 10 ms", 240, OutputLogic.delay(237, BLUETOOTH));
+        same("on the speaker too", 60, OutputLogic.delay(62, PHONE));
+        same("no figure, over Bluetooth: what a link usually takes", 180, OutputLogic.delay(-1, BLUETOOTH));
+        same("no figure, a hearing aid is a Bluetooth link too", 180, OutputLogic.delay(0, HEARING_AID));
+        same("no figure, a wire or the speaker: nothing to add", 0, OutputLogic.delay(-1, WIRED));
+        same("no figure, the speaker", 0, OutputLogic.delay(0, PHONE));
+        same("a figure not to believe is no figure", 180, OutputLogic.delay(5000, BLUETOOTH));
+        same("nor for the speaker", 0, OutputLogic.delay(5000, PHONE));
     }
 
     private static void same(String what, Object expected, Object actual) {

@@ -137,12 +137,29 @@ impl Output {
 }
 
 static OUTPUT: Mutex<Option<Output>> = Mutex::new(None);
+/// How long the phone's output takes to bring the sound to the ear, in ms (see `output_delay_ms`).
+static DELAY_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The delay a report states: its sixth field, when it has one that is a believable
+/// figure. A report from before the field existed, or with nonsense there, states none.
+fn delay_from_line(line: &str) -> u32 {
+    line.split(FIELD).nth(5).and_then(|ms| ms.parse::<u32>().ok()).filter(|ms| *ms <= 1000).unwrap_or(0)
+}
+
+/// How long the phone's own output (its mixer, and a Bluetooth link above all) takes to
+/// play what the app hands it, in ms, as the activity reports it; 0 on a desktop and
+/// until it does. What is shown in time with the music (the lyrics) waits this long:
+/// without it they run ahead of what is heard, by a fifth of a second over Bluetooth.
+pub fn output_delay_ms() -> u32 {
+    DELAY_MS.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// The activity: the output or the media volume changed. A line that can't be read
 /// changes nothing.
 pub fn set_output_line(line: &str) {
     if let Some(output) = Output::from_line(line) {
         *OUTPUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(output);
+        DELAY_MS.store(delay_from_line(line), std::sync::atomic::Ordering::Relaxed);
         crate::platform::wake_ui();
     }
 }
@@ -220,6 +237,12 @@ mod tests {
     #[test]
     fn a_report_that_is_not_one_is_refused() {
         assert_eq!(Output::from_line(""), None);
+        // The delay is a sixth field: read when there, and the rest reads the same with it.
+        assert_eq!(delay_from_line(&line(&["1", "Buds", "7", "15", "1", "240"])), 240);
+        assert_eq!(Output::from_line(&line(&["1", "Buds", "7", "15", "1", "240"])).map(|o| o.name), Some("Buds".to_owned()));
+        assert_eq!(delay_from_line(&line(&["1", "Buds", "7", "15", "1"])), 0, "a report from before the field");
+        assert_eq!(delay_from_line(&line(&["1", "Buds", "7", "15", "1", "soon"])), 0);
+        assert_eq!(delay_from_line(&line(&["1", "Buds", "7", "15", "1", "60000"])), 0, "not a figure to believe");
         assert_eq!(Output::from_line(&line(&["1", "Buds", "7", "15"])), None, "a field short");
         assert_eq!(Output::from_line(&line(&["9", "Buds", "7", "15", "1"])), None, "an unknown kind");
         assert_eq!(Output::from_line(&line(&["1", "Buds", "loud", "15", "1"])), None);

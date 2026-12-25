@@ -232,7 +232,7 @@ impl AudioStatus {
 
     /// How far what is heard runs behind the position, in the song's time.
     pub fn latency(&self) -> Duration {
-        Duration::from_millis(self.latency_ms.load(Ordering::Relaxed) as u64).mul_f32(self.speed())
+        Duration::from_millis(behind_ms(self.latency_ms.load(Ordering::Relaxed), crate::playon::output_delay_ms()) as u64).mul_f32(self.speed())
     }
 
     pub fn level(&self) -> f32 {
@@ -810,6 +810,18 @@ fn build_seek(j: SeekJob, tx: &Sender<AudioCmd>, events: &Sender<AudioEvent>) {
 /// A song as a player plays it: brought to the mixer's rate, at the listener's speed,
 /// metered and equalized.
 type Song = Meter<Stretch<Resampled<TrackDecoder>>>;
+
+/// What the output's own period is counted as when the phone states no delay (ms): the
+/// 10 ms `latency_ms` has in it.
+const DEVICE_PERIOD_MS: u32 = 10;
+
+/// How far behind the player's position the heard sound is, in ms: the app's buffer and
+/// the device's period (`counted`), and what the phone says its output takes on top
+/// (`stated`: its mixer, and a Bluetooth link above all), which stands in for that
+/// period when it is more.
+fn behind_ms(counted: u32, stated: u32) -> u32 {
+    counted + stated.saturating_sub(DEVICE_PERIOD_MS)
+}
 
 /// The audio thread's hold on a song it gave a player: its fade-out control (see
 /// `Meter`), where in the song the sound is, and its volume normalization.
@@ -2233,6 +2245,17 @@ mod tests {
     /// A sample of a `pcm_song` as it plays.
     fn heard(level: i16) -> f32 {
         level as f32 / 32768.0
+    }
+
+    #[test]
+    fn the_heard_sound_is_behind_by_the_buffer_and_by_what_the_phone_states() {
+        // A desktop, or a phone that states nothing: as it always was.
+        assert_eq!(behind_ms(56, 0), 56);
+        // A figure under the period already counted adds nothing.
+        assert_eq!(behind_ms(56, 8), 56);
+        // The speaker, and a Bluetooth link: the lyrics wait for it.
+        assert_eq!(behind_ms(56, 60), 106);
+        assert_eq!(behind_ms(56, 240), 286);
     }
 
     #[test]

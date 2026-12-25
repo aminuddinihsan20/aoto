@@ -178,9 +178,22 @@ final class OutputLogic {
         return (int) Math.max(min, Math.min((long) step + min, max));
     }
 
-    /** The report the app reads (Output::from_line in src/playon.rs): fields joined by U+001F. */
-    static String line(int kind, String name, int volume, int max, int offer) {
+    /**
+     * How long the phone's output takes to bring the app's sound to the ear, in ms: what
+     * Android reports for the output when that is a figure to believe, else what a
+     * Bluetooth link usually takes (about a fifth of a second), else nothing. To the
+     * nearest 10 ms: the lyrics wait this long, and it is not known any finer.
+     */
+    static int delay(int reported, int kind) {
+        if (reported > 0 && reported <= 1000) {
+            return (reported + 5) / 10 * 10;
+        }
+        return kind == BLUETOOTH || kind == HEARING_AID ? 180 : 0;
+    }
+
+    /** The report the app reads (Output::from_line and delay_from_line in src/playon.rs): fields joined by U+001F. */
+    static String line(int kind, String name, int volume, int max, int offer, int delay) {
         String clean = name.replace('\u001f', ' ').replace('\n', ' ').replace('\r', ' ');
-        return kind + "\u001f" + clean + "\u001f" + volume + "\u001f" + max + "\u001f" + offer;
+        return kind + "\u001f" + clean + "\u001f" + volume + "\u001f" + max + "\u001f" + offer + "\u001f" + delay;
     }
 }
