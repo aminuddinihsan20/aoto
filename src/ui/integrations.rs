@@ -1,4 +1,4 @@
-//! Last.fm, the system media controls, the app icon, updates and the tray.
+//! Last.fm and ListenBrainz, the system media controls, the app icon, updates and the tray.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -7,22 +7,13 @@ use super::{App, dev_var, notes, updatable};
 use crate::scrobble::{Listen, Tell};
 
 impl App {
-    /// Tell Last.fm what's playing, and scrobble it once it has played half its length
-    /// or 4 minutes (songs under 30 s don't count; see `scrobble::counts`). Runs every
-    /// frame, and while the app is away.
+    /// Tell Last.fm and ListenBrainz what's playing, and that it was listened to once it
+    /// has played half its length or 4 minutes (songs under 30 s don't count; see
+    /// `scrobble::counts`). Runs every frame, and while the app is away.
     pub(super) fn sync_scrobbles(&mut self) {
-        let result = self.lastfm_result.lock().unwrap().take();
-        if let Some(r) = result {
-            match r {
-                Ok(name) => {
-                    self.toast(format!("Scrobbling to Last.fm as {name}"));
-                    self.lastfm_user = Some(name);
-                    self.lastfm_told.forget();
-                }
-                Err(e) => self.toast(format!("Last.fm sign-in failed: {e}")),
-            }
-        }
-        if self.lastfm_user.is_none() {
+        self.take_connections();
+        let listenbrainz = crate::listenbrainz::connected();
+        if self.lastfm_user.is_none() && !listenbrainz {
             return;
         }
         let Some(t) = self.playing_track().filter(|_| self.playing() && !self.buffering) else { return };
@@ -39,11 +30,48 @@ impl App {
         if play.artist.is_empty() {
             return;
         }
-        let http = self.backend.http();
-        match self.lastfm_told.next(self.generation, dur, pos) {
-            Tell::NowPlaying => self.backend.spawn(async move { crate::lastfm::now_playing(&http, &play).await }),
-            Tell::Listened => self.backend.spawn(async move { crate::lastfm::scrobble(&http, play).await }),
-            Tell::Nothing => {}
+        if self.lastfm_user.is_some() {
+            let (http, play) = (self.backend.http(), play.clone());
+            match self.lastfm_told.next(self.generation, dur, pos) {
+                Tell::NowPlaying => self.backend.spawn(async move { crate::lastfm::now_playing(&http, &play).await }),
+                Tell::Listened => self.backend.spawn(async move { crate::lastfm::scrobble(&http, play).await }),
+                Tell::Nothing => {}
+            }
+        }
+        if listenbrainz {
+            let http = self.backend.http();
+            match self.listenbrainz_told.next(self.generation, dur, pos) {
+                Tell::NowPlaying => self.backend.spawn(async move { crate::listenbrainz::now_playing(&http, &play).await }),
+                Tell::Listened => self.backend.spawn(async move { crate::listenbrainz::listened(&http, play).await }),
+                Tell::Nothing => {}
+            }
+        }
+    }
+
+    /// What a Last.fm sign-in or a ListenBrainz token check that was under way came to.
+    fn take_connections(&mut self) {
+        let result = self.lastfm_result.lock().unwrap().take();
+        if let Some(r) = result {
+            match r {
+                Ok(name) => {
+                    self.toast(format!("Scrobbling to Last.fm as {name}"));
+                    self.lastfm_user = Some(name);
+                    self.lastfm_told.forget();
+                }
+                Err(e) => self.toast(format!("Last.fm sign-in failed: {e}")),
+            }
+        }
+        let result = self.listenbrainz_result.lock().unwrap_or_else(|e| e.into_inner()).take();
+        match result {
+            Some(Ok(name)) => {
+                self.toast(format!("Sending your listens to ListenBrainz as {name}"));
+                // The token is kept where the sign-ins are; the box has no more use for it.
+                self.listenbrainz_token.clear();
+                self.listenbrainz_error = None;
+                self.listenbrainz_told.forget();
+            }
+            Some(Err(said)) => self.listenbrainz_error = Some(said),
+            None => {}
         }
     }
 
@@ -64,6 +92,26 @@ impl App {
         crate::lastfm::sign_out();
         self.lastfm_user = None;
         self.lastfm_told.forget();
+    }
+
+    /// Check the token typed in Settings with ListenBrainz, and keep it if it is someone's.
+    pub(super) fn listenbrainz_connect(&mut self) {
+        if self.listenbrainz_busy.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        self.listenbrainz_error = None;
+        let (busy, result, http, backend, token) = (self.listenbrainz_busy.clone(), self.listenbrainz_result.clone(), self.backend.http(), self.backend.clone(), self.listenbrainz_token.clone());
+        self.backend.spawn(async move {
+            let r = crate::listenbrainz::connect(&http, &token).await;
+            *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+            busy.store(false, Ordering::Relaxed);
+            backend.wake();
+        });
+    }
+
+    pub(super) fn listenbrainz_disconnect(&mut self) {
+        crate::listenbrainz::disconnect();
+        self.listenbrainz_told.forget();
     }
 
     /// Update checks: shortly after launch, then every six hours. A downloaded update is

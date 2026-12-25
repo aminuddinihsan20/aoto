@@ -311,6 +311,14 @@ pub struct App {
     lastfm_result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
     /// What Last.fm has been told about the play going on.
     lastfm_told: crate::scrobble::Told,
+    /// ListenBrainz: the token being typed in Settings, its check in progress and what
+    /// that came to, and what the last check said when it wasn't taken.
+    listenbrainz_token: String,
+    listenbrainz_busy: Arc<AtomicBool>,
+    listenbrainz_result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
+    listenbrainz_error: Option<String>,
+    /// What ListenBrainz has been told about the play going on.
+    listenbrainz_told: crate::scrobble::Told,
     /// Last session's song, restored paused: Play starts it from here.
     resume_at: Option<Duration>,
     /// That song came from another device's queue, so playing it here is a new play.
@@ -724,6 +732,7 @@ impl App {
         let downloads = downloading::Downloading::load(backend.data_dir(), get("download_wifi_only").is_none_or(|v| v == "1"));
         crate::local::init(backend.data_dir());
         crate::lastfm::init(backend.data_dir());
+        crate::listenbrainz::init(backend.data_dir());
         let listening = crate::stats::Log::open(backend.data_dir(), stats::today());
         let logged_in = backend.is_logged_in();
         // Before any request: a song started at launch (dev hooks) must see this setting.
@@ -773,6 +782,11 @@ impl App {
             lastfm_busy: Default::default(),
             lastfm_result: Default::default(),
             lastfm_told: Default::default(),
+            listenbrainz_token: String::new(),
+            listenbrainz_busy: Default::default(),
+            listenbrainz_result: Default::default(),
+            listenbrainz_error: None,
+            listenbrainz_told: Default::default(),
             resume_at: None,
             resume_counts: false,
             listened_at: 0,
@@ -1065,6 +1079,10 @@ impl App {
         // Dev hook: YTM_SETTINGS_SEARCH=<words> types them into the box above Settings.
         if let Some(v) = dev_var("YTM_SETTINGS_SEARCH") {
             app.settings_search = v.to_owned();
+        }
+        // Dev hook: YTM_LISTENBRAINZ_INPUT=<token> types it into Settings › Connections.
+        if let Some(v) = dev_var("YTM_LISTENBRAINZ_INPUT") {
+            app.listenbrainz_token = v.to_owned();
         }
         // Dev hook: YTM_PROXY_INPUT=<address> opens Settings › Network on Custom with it typed in.
         if let Some(v) = dev_var("YTM_PROXY_INPUT") {

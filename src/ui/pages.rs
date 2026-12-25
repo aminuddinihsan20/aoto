@@ -3455,6 +3455,50 @@ pub(super) fn settings_row(app: &mut App, ui: &mut Ui, row: Row) {
                 app.lastfm_sign_out();
             }
         }
+        Row::ListenBrainz => {
+            if let Some(name) = crate::listenbrainz::user() {
+                let mut disconnect = false;
+                setting_row(ui, "ListenBrainz", Some(&format!("Sending what you play to {name}'s profile.")), |ui| {
+                    disconnect = pill(ui, "Disconnect", None, false).clicked();
+                });
+                if disconnect {
+                    app.listenbrainz_disconnect();
+                }
+                return;
+            }
+            let busy = app.listenbrainz_busy.load(Ordering::Relaxed);
+            let desc = match &app.listenbrainz_error {
+                Some(said) => said.clone(),
+                None if busy => "Checking the token with ListenBrainz.".to_owned(),
+                None if crate::listenbrainz::refused() => "ListenBrainz no longer takes the token Aoto had, so it was removed. Paste a new one from your ListenBrainz settings.".to_owned(),
+                None => "Send what you play to your ListenBrainz profile. Paste the user token from your ListenBrainz settings.".to_owned(),
+            };
+            // No control of its own: the token's box and its buttons go under the text.
+            if !setting_row(ui, "ListenBrainz", Some(&desc), |_| {}) {
+                return;
+            }
+            let mut connect = false;
+            ui.add_enabled_ui(!busy, |ui| {
+                let typed = super::text_field(ui, "", &mut app.listenbrainz_token, false, "User token");
+                connect = typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if busy {
+                    ui.spinner();
+                    return;
+                }
+                connect |= pill(ui, "Connect", None, true).clicked();
+                if pill(ui, "Get a token", None, false).clicked() {
+                    open_update(ui, "https://listenbrainz.org/settings/");
+                }
+            });
+            ui.add_space(8.0);
+            if connect && !app.listenbrainz_token.trim().is_empty() {
+                app.listenbrainz_connect();
+            }
+        }
         Row::Thanks => {
             setting_row(ui, "Built on BitChord", Some("Aoto comes from BitChord and its Rust rewrite, BitChord PC Official. Thank you to both."), |ui| {
                 if pill(ui, "Open", None, false).clicked() {
@@ -3938,6 +3982,8 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
     section_label(ui, "Connections", None);
     settings_card(ui, |ui| {
         settings_row(app, ui, Row::LastFm);
+        divider(ui);
+        settings_row(app, ui, Row::ListenBrainz);
     });
 }
 

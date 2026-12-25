@@ -144,6 +144,7 @@ pub enum Row {
     SignatureService,
     ListeningStats,
     LastFm,
+    ListenBrainz,
     TransferFromSpotify,
     SpotifyAccount,
     Version,
@@ -153,7 +154,7 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Row; 56] = [
+    pub const ALL: [Row; 57] = [
         Row::Account,
         Row::Channel,
         Row::ListenTogether,
@@ -204,6 +205,7 @@ impl Row {
         Row::SignatureService,
         Row::ListeningStats,
         Row::LastFm,
+        Row::ListenBrainz,
         Row::TransferFromSpotify,
         Row::SpotifyAccount,
         Row::Version,
@@ -242,7 +244,7 @@ impl Row {
             Row::StatsForNerds => (C::Appearance, "More"),
             Row::SignatureService => (C::Appearance, "Artist pages"),
             Row::ListeningStats => (C::Stats, ""),
-            Row::LastFm => (C::Connections, ""),
+            Row::LastFm | Row::ListenBrainz => (C::Connections, ""),
             Row::TransferFromSpotify | Row::SpotifyAccount => (C::Transfer, ""),
             Row::Version | Row::Updates | Row::Closings | Row::Thanks => (C::About, ""),
         }
@@ -279,7 +281,7 @@ fn summary(app: &App, category: Category) -> String {
         Category::Lyrics => "Romanization, translation, text size".to_owned(),
         Category::Appearance => "Theme, motion".to_owned(),
         Category::Stats => "Your time, top songs and artists".to_owned(),
-        Category::Connections => "Last.fm".to_owned(),
+        Category::Connections => "Last.fm, ListenBrainz".to_owned(),
         Category::Transfer => "Playlists and liked songs".to_owned(),
         Category::About => format!("Version {}", crate::update::current_version()),
     }
@@ -433,7 +435,7 @@ mod tests {
         assert_eq!(rows(C::Lyrics), [Row::Romanization, Row::Translation, Row::TranslateInto, Row::TranslateOtherwise, Row::TextSize, Row::TimingOffset, Row::WordTrim, Row::LineTrim, Row::LyricsSources]);
         assert_eq!(rows(C::Appearance), [Row::Look, Row::AppIcon, Row::Navigation, Row::Mode, Row::PureBlack, Row::AnimatedBackground, Row::PulseWithMusic, Row::AnimatedArtwork, Row::StatsForNerds, Row::SignatureService]);
         assert_eq!(rows(C::Stats), [Row::ListeningStats]);
-        assert_eq!(rows(C::Connections), [Row::LastFm]);
+        assert_eq!(rows(C::Connections), [Row::LastFm, Row::ListenBrainz]);
         assert_eq!(rows(C::Transfer), [Row::TransferFromSpotify, Row::SpotifyAccount]);
         assert_eq!(rows(C::About), [Row::Version, Row::Updates, Row::Closings, Row::Thanks]);
     }
