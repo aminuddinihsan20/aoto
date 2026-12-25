@@ -104,6 +104,8 @@ pub struct AudioStatus {
     output_format: AtomicU32,
     /// The output's buffer in ms; 0 when the device chose it and did not say.
     output_buffer_ms: AtomicU32,
+    /// The same buffer in frames (0: the device chose).
+    output_buffer_frames: AtomicU32,
     /// Crossfade length in ms; 0 = off.
     crossfade_ms: AtomicU32,
     /// DJ-style handoff rather than a straight-line crossfade (see `Ramp`).
@@ -226,6 +228,11 @@ impl AudioStatus {
     }
 
     /// The output's buffer in ms, when it is a set size.
+    /// The device's buffer in frames, when the app asked for one.
+    pub fn output_buffer_frames(&self) -> Option<u32> {
+        Some(self.output_buffer_frames.load(Ordering::Relaxed)).filter(|n| *n > 0)
+    }
+
     pub fn output_buffer_ms(&self) -> Option<u32> {
         Some(self.output_buffer_ms.load(Ordering::Relaxed)).filter(|ms| *ms > 0)
     }
@@ -1136,6 +1143,13 @@ impl Output {
         let format = sink.config().sample_format();
         status.output_format.store(format.sample_size() as u32 * 8 | if format.is_float() { 0x100 } else { 0 }, Ordering::Relaxed);
         status.output_buffer_ms.store(buffer_ms as u32, Ordering::Relaxed);
+        status.output_buffer_frames.store(
+            match sink.config().buffer_size() {
+                rodio::cpal::BufferSize::Fixed(n) => *n,
+                rodio::cpal::BufferSize::Default => 0,
+            },
+            Ordering::Relaxed,
+        );
         log::info!("audio: output device {:?} at {} Hz", id, rate);
         self.sink = Some(sink);
         self.device = id;

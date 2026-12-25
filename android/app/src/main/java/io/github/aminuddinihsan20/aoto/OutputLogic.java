@@ -191,9 +191,50 @@ final class OutputLogic {
         return kind == BLUETOOTH || kind == HEARING_AID ? 180 : 0;
     }
 
-    /** The report the app reads (Output::from_line and delay_from_line in src/playon.rs): fields joined by U+001F. */
-    static String line(int kind, String name, int volume, int max, int offer, int delay) {
+    /**
+     * The deepest samples a device takes, in bits, from the encodings Android lists for
+     * it (AudioFormat.ENCODING_*); 0 when it lists none that say (it then takes whatever
+     * the phone's mixer makes).
+     */
+    static int bits(int[] encodings) {
+        int most = 0;
+        for (int encoding : encodings) {
+            int bits;
+            switch (encoding) {
+                case 3: bits = 8; break;    // PCM_8BIT
+                case 2: bits = 16; break;   // PCM_16BIT
+                case 21: bits = 24; break;  // PCM_24BIT_PACKED
+                case 22: bits = 32; break;  // PCM_32BIT
+                case 4: bits = 32; break;   // PCM_FLOAT
+                default: bits = 0; break;   // compressed formats and the like: not a depth
+            }
+            most = Math.max(most, bits);
+        }
+        return most;
+    }
+
+    /** The sample rates a device takes, lowest first, as the report carries them: "44100,48000". Empty when Android lists none. */
+    static String rates(int[] rates) {
+        int[] sorted = rates.clone();
+        java.util.Arrays.sort(sorted);
+        StringBuilder out = new StringBuilder();
+        int last = 0;
+        for (int rate : sorted) {
+            if (rate >= 8000 && rate <= 768000 && rate != last) {
+                out.append(out.length() == 0 ? "" : ",").append(rate);
+                last = rate;
+            }
+        }
+        return out.toString();
+    }
+
+    /**
+     * The report the app reads (Output::from_line and the readers after it in
+     * src/playon.rs): fields joined by U+001F. `mixRate`: the rate the phone's own mixer
+     * runs at (0 when it doesn't say); `rates` and `bits`: what the device takes.
+     */
+    static String line(int kind, String name, int volume, int max, int offer, int delay, int mixRate, String rates, int bits) {
         String clean = name.replace('\u001f', ' ').replace('\n', ' ').replace('\r', ' ');
-        return kind + "\u001f" + clean + "\u001f" + volume + "\u001f" + max + "\u001f" + offer + "\u001f" + delay;
+        return kind + "\u001f" + clean + "\u001f" + volume + "\u001f" + max + "\u001f" + offer + "\u001f" + delay + "\u001f" + Math.max(mixRate, 0) + "\u001f" + rates + "\u001f" + bits;
     }
 }

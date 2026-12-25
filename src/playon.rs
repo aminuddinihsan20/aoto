@@ -146,6 +146,34 @@ fn delay_from_line(line: &str) -> u32 {
     line.split(FIELD).nth(5).and_then(|ms| ms.parse::<u32>().ok()).filter(|ms| *ms <= 1000).unwrap_or(0)
 }
 
+/// What the phone says of the output itself, beyond its name: the rate its own mixer
+/// runs at, and the rates and the deepest samples the device takes. Each as Android
+/// states it; 0 or empty where it states nothing (and on a desktop).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Hardware {
+    pub mix_rate: u32,
+    pub rates: Vec<u32>,
+    pub bits: u32,
+}
+
+static HARDWARE: Mutex<Option<Hardware>> = Mutex::new(None);
+
+/// The hardware a report states: its seventh to ninth fields. A report from before
+/// they existed states none.
+fn hardware_from_line(line: &str) -> Hardware {
+    let mut f = line.split(FIELD).skip(6);
+    let rate = |s: &str| s.trim().parse::<u32>().ok().filter(|r| (8_000..=768_000).contains(r));
+    let mix_rate = f.next().and_then(rate).unwrap_or(0);
+    let rates = f.next().map(|list| list.split(',').filter_map(rate).collect()).unwrap_or_default();
+    let bits = f.next().and_then(|b| b.parse::<u32>().ok()).filter(|b| matches!(b, 8 | 16 | 24 | 32)).unwrap_or(0);
+    Hardware { mix_rate, rates, bits }
+}
+
+/// What the phone last said of the output's hardware.
+pub fn hardware() -> Hardware {
+    HARDWARE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+}
+
 /// How long the phone's own output (its mixer, and a Bluetooth link above all) takes to
 /// play what the app hands it, in ms, as the activity reports it; 0 on a desktop and
 /// until it does. What is shown in time with the music (the lyrics) waits this long:
@@ -160,6 +188,7 @@ pub fn set_output_line(line: &str) {
     if let Some(output) = Output::from_line(line) {
         *OUTPUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(output);
         DELAY_MS.store(delay_from_line(line), std::sync::atomic::Ordering::Relaxed);
+        *HARDWARE.lock().unwrap_or_else(|e| e.into_inner()) = Some(hardware_from_line(line));
         crate::platform::wake_ui();
     }
 }
@@ -243,6 +272,13 @@ mod tests {
         assert_eq!(delay_from_line(&line(&["1", "Buds", "7", "15", "1"])), 0, "a report from before the field");
         assert_eq!(delay_from_line(&line(&["1", "Buds", "7", "15", "1", "soon"])), 0);
         assert_eq!(delay_from_line(&line(&["1", "Buds", "7", "15", "1", "60000"])), 0, "not a figure to believe");
+        // The hardware comes after it: the mixer's rate, the device's rates, its depth.
+        let full = line(&["1", "Buds", "7", "15", "1", "240", "48000", "44100,48000", "16"]);
+        assert_eq!(hardware_from_line(&full), Hardware { mix_rate: 48_000, rates: vec![44_100, 48_000], bits: 16 });
+        assert_eq!(Output::from_line(&full).map(|o| o.name), Some("Buds".to_owned()));
+        assert_eq!(hardware_from_line(&line(&["0", "", "9", "15", "1", "90", "48000", "", "0"])), Hardware { mix_rate: 48_000, rates: vec![], bits: 0 });
+        assert_eq!(hardware_from_line(&line(&["1", "Buds", "7", "15", "1", "240"])), Hardware::default(), "a report from before the fields");
+        assert_eq!(hardware_from_line(&line(&["1", "Buds", "7", "15", "1", "240", "fast", "1,x,48000", "17"])), Hardware { mix_rate: 0, rates: vec![48_000], bits: 0 });
         assert_eq!(Output::from_line(&line(&["1", "Buds", "7", "15"])), None, "a field short");
         assert_eq!(Output::from_line(&line(&["9", "Buds", "7", "15", "1"])), None, "an unknown kind");
         assert_eq!(Output::from_line(&line(&["1", "Buds", "loud", "15", "1"])), None);

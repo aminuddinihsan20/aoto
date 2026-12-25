@@ -50,17 +50,35 @@ fn bessel_i0(x: f64) -> f64 {
     sum
 }
 
+/// How the conversion from `from` Hz to `to` Hz is shaped: how many input frames weigh
+/// in on each output sample (`taps`), and where its low-pass stands (`cutoff`, as a share
+/// of the input rate).
+fn shape(from: u32, to: u32) -> (usize, f64, f64) {
+    // Going down, the low-pass sits under half the new rate, and reaches further.
+    let scale = (to as f64 / from as f64).min(1.0);
+    let half = ((HALF as f64 / scale).ceil() as usize).clamp(HALF, MAX_HALF);
+    let taps = 2 * half;
+    // The window's own roll-off, as a share of the input rate; the cutoff stands half
+    // of it under the band's edge, so the stop band starts at the edge.
+    let roll_off = (STOP_DB - 8.0) / (2.285 * (taps - 1) as f64) / std::f64::consts::TAU;
+    (taps, (0.5 * scale - roll_off / 2.0).max(0.05 * scale), scale)
+}
+
+/// What a listener is told of the conversion from `from` Hz to `to` Hz: its taps, and its
+/// cutoff as a percentage of the band that survives (half the lower of the two rates).
+pub fn described(from: u32, to: u32) -> (usize, u32) {
+    let (taps, cutoff, scale) = shape(from.max(1), to.max(1));
+    (taps, (cutoff / (0.5 * scale) * 100.0).round() as u32)
+}
+
+/// What is put down outside the band, in dB.
+pub const STOP_BAND_DB: u32 = STOP_DB as u32;
+
 impl Kernel {
     fn new(from: u32, to: u32) -> Kernel {
-        // Going down, the low-pass sits under half the new rate, and reaches further.
-        let scale = (to as f64 / from as f64).min(1.0);
-        let half = ((HALF as f64 / scale).ceil() as usize).clamp(HALF, MAX_HALF);
-        let taps = 2 * half;
+        let (taps, cutoff, _) = shape(from, to);
+        let half = taps / 2;
         let beta = 0.1102 * (STOP_DB - 8.7);
-        // The window's own roll-off, as a share of the input rate; the cutoff stands half
-        // of it under the band's edge, so the stop band starts at the edge.
-        let roll_off = (STOP_DB - 8.0) / (2.285 * (taps - 1) as f64) / std::f64::consts::TAU;
-        let cutoff = (0.5 * scale - roll_off / 2.0).max(0.05 * scale);
         let i0_beta = bessel_i0(beta);
         let weight = |x: f64| -> f64 {
             let r = x / half as f64;
@@ -416,6 +434,17 @@ mod tests {
         let alone = convert(44_100, 48_000, input[22_050..].to_vec());
         assert_eq!(after.len(), alone.len());
         assert!(after.iter().zip(&alone).all(|(a, b)| (a - b).abs() < 1e-6));
+    }
+
+    #[test]
+    fn the_conversion_is_described_by_its_taps_and_its_cutoff() {
+        // Up, or CD to 48 kHz: the short kernel, the cutoff just under the band's edge.
+        assert_eq!(described(44_100, 48_000), (96, 95));
+        // Down from hi-res: the kernel reaches as much further as the rate falls.
+        let (taps, cutoff) = described(192_000, 48_000);
+        assert_eq!(taps, 384);
+        assert!((95..=99).contains(&cutoff), "{cutoff}");
+        assert_eq!(STOP_BAND_DB, 80);
     }
 
     /// `cargo test --release resample::tests::speed -- --ignored --nocapture` says how many

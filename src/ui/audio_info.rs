@@ -40,6 +40,16 @@ pub(super) struct Facts<'a> {
     /// The samples handed over: their bits and whether they are floats.
     pub output_format: Option<(u32, bool)>,
     pub buffer_ms: Option<u32>,
+    /// The same buffer in frames, when the app asked for one.
+    pub buffer_frames: Option<u32>,
+    /// How far the equalizer turns everything down to make room for its boosts, in dB (0: not at all).
+    pub preamp_db: f32,
+    /// The rate the phone's own mixer runs at, where that is known to be the device's
+    /// (the speaker, a wire); 0 where it isn't known.
+    pub mixer_rate: u32,
+    /// The rates and the deepest samples the device takes, as the phone lists them (empty, 0: it lists none).
+    pub device_rates: Vec<u32>,
+    pub device_bits: u32,
     /// What the phone says its output takes to play the sound (ms); 0 when it says nothing.
     pub device_delay_ms: u32,
     /// The system behind the output brings the sound to the device's rate itself (a
@@ -119,18 +129,25 @@ pub(super) fn changes(f: &Facts) -> Vec<String> {
 }
 
 /// The path, in the order the sound takes it.
+/// Rates in a row, as a listener reads them: "44.1, 48 kHz".
+fn rates_text(rates: &[u32]) -> String {
+    let numbers: Vec<String> = rates.iter().map(|r| rate_text(*r).trim_end_matches(" kHz").to_owned()).collect();
+    format!("{} kHz", numbers.join(", "))
+}
+
+/// The path, in the order the sound takes it. One fact to a line.
 pub(super) fn stages(f: &Facts) -> Vec<Stage> {
     let s = f.stats;
     // The track: what the file or stream is.
-    let mut track = vec![match s.container {
-        Some(container) => format!("{} in {container} · {}", s.codec, channels_text(s.channels)),
-        None => format!("{} · {}", s.codec, channels_text(s.channels)),
+    let mut what = vec![match s.container {
+        Some(container) => format!("{} in {container}", s.codec),
+        None => s.codec.clone(),
     }];
-    let mut numbers = vec![rate_text(s.sample_rate)];
-    numbers.extend(s.bit_depth.map(|b| format!("{b}-bit")));
+    what.push(channels_text(s.channels));
     // A lossless file's own bitrate is what its size says; a lossy stream has just the one.
-    numbers.extend(s.file_kbps.or(s.bitrate_kbps).map(|k| format!("{k} kbps")));
-    track.push(numbers.join(" · "));
+    what.extend(s.file_kbps.or(s.bitrate_kbps).map(|k| format!("{k} kbps")));
+    let mut track = vec![what.join(" · "), rate_text(s.sample_rate)];
+    track.extend(s.bit_depth.map(|b| format!("{b}-bit")));
     track.push(match f.info {
         Some(i) if i.source.is_empty() => i.badge().to_owned(),
         Some(i) => format!("{} · {}", i.badge(), i.source),
@@ -151,7 +168,13 @@ pub(super) fn stages(f: &Facts) -> Vec<Stage> {
     } else if f.output_rate == s.sample_rate {
         vec![format!("None: the output runs at {} too", rate_text(s.sample_rate))]
     } else {
-        vec![format!("{} → {}", rate_text(s.sample_rate), rate_text(f.output_rate)), "Band-limited (windowed sinc, 80 dB), no delay".to_owned()]
+        let (taps, cutoff) = crate::resample::described(s.sample_rate, f.output_rate);
+        vec![
+            format!("{} → {}", rate_text(s.sample_rate), rate_text(f.output_rate)),
+            format!("Aoto's own, high quality: windowed sinc, {taps} taps"),
+            format!("Cutoff: {cutoff}% · {} dB down outside the band", crate::resample::STOP_BAND_DB),
+            "No delay".to_owned(),
+        ]
     };
     let dsp_rate = if f.output_rate == 0 { s.sample_rate } else { f.output_rate };
 
@@ -165,6 +188,11 @@ pub(super) fn stages(f: &Facts) -> Vec<Stage> {
             dsp.push((4..bands.len()).map(band).collect::<Vec<_>>().join(" · ") + " dB");
             if f.bass > 0.005 {
                 dsp.push(format!("Bass boost: {:.0}% (a shelf at 100 Hz, {} dB)", f.bass * 100.0, db_text(f.bass * 9.0)));
+            }
+            if f.preamp_db > 0.05 {
+                dsp.push(format!("Preamp: {} dB (room for the boost, so nothing clips)", db_text(-f.preamp_db)));
+            } else {
+                dsp.push("Preamp: 0 dB".to_owned());
             }
         }
         None => dsp.push("Equalizer: off".to_owned()),
@@ -181,12 +209,14 @@ pub(super) fn stages(f: &Facts) -> Vec<Stage> {
     if (f.speed - 1.0).abs() > 0.001 {
         dsp.push(format!("Speed: {}, {}", crate::speed::label(f.speed), if f.keep_pitch { "pitch kept" } else { "pitch follows" }));
     }
-    dsp.extend(f.between.clone());
+    dsp.push(f.between.clone().unwrap_or_else(|| "Crossfade: off".to_owned()));
     dsp.push("No limiter: a boost turns the whole song down instead".to_owned());
 
     let mut volume = vec!["Aoto plays at full: the phone's volume does the rest".to_owned()];
     volume.extend(f.volume.filter(|(_, most)| *most > 0).map(|(now, most)| format!("Phone volume: {now} of {most}")));
 
+    // Where the phone says something of the device's rate, that is said under the device.
+    let device_states_rate = f.mixer_rate > 0 || f.bluetooth;
     let mut output = vec![f.api.to_owned()];
     if f.output_rate > 0 {
         output.push(match f.output_format {
@@ -194,11 +224,13 @@ pub(super) fn stages(f: &Facts) -> Vec<Stage> {
             Some((bits, false)) => format!("{} · 32-bit float → {bits}-bit", rate_text(f.output_rate)),
             None => rate_text(f.output_rate),
         });
-        output.push(match f.buffer_ms {
-            Some(ms) => format!("Buffer {ms} ms · about {} ms behind", f.latency_ms),
-            None => format!("About {} ms behind", f.latency_ms),
+        output.extend(match (f.buffer_ms, f.buffer_frames) {
+            (Some(ms), Some(frames)) => Some(format!("Buffer: {ms} ms ({frames} frames)")),
+            (Some(ms), None) => Some(format!("Buffer: {ms} ms")),
+            (None, _) => None,
         });
-        if f.system_converts {
+        output.push(format!("Latency: about {} ms", f.latency_ms));
+        if f.system_converts && !device_states_rate {
             output.push("Opened at the song's own rate. If the device runs at another, Android converts it on the way there".to_owned());
         }
     }
@@ -208,6 +240,23 @@ pub(super) fn stages(f: &Facts) -> Vec<Stage> {
         device.push("Codec: the phone picks it (LDAC, aptX, AAC or SBC, as set in its Bluetooth settings). It works as usual; Aoto just can't read which one is in use".to_owned());
     }
     device.extend(f.output_note.map(str::to_owned));
+    // Whether Android converts after the app, said outright where the phone states the rate.
+    let android_converts = f.output_rate > 0 && f.mixer_rate > 0 && f.mixer_rate != f.output_rate;
+    if f.output_rate > 0 && f.mixer_rate > 0 {
+        device.push(if android_converts {
+            format!("The phone mixes at {}: Android converts {} → {} here", rate_text(f.mixer_rate), rate_text(f.output_rate), rate_text(f.mixer_rate))
+        } else {
+            format!("The phone mixes at {} too: nothing is converted on the way", rate_text(f.mixer_rate))
+        });
+    } else if f.output_rate > 0 && f.bluetooth && f.system_converts {
+        device.push("Runs at the rate set for Bluetooth on the phone. When the song's is another, Android converts it; Aoto can't read which rate that is".to_owned());
+    }
+    match (f.device_rates.is_empty(), f.device_bits) {
+        (false, 0) => device.push(format!("Takes {}", rates_text(&f.device_rates))),
+        (false, bits) => device.push(format!("Takes {} · up to {bits}-bit", rates_text(&f.device_rates))),
+        (true, 0) => {}
+        (true, bits) => device.push(format!("Takes up to {bits}-bit")),
+    }
     if f.device_delay_ms > 0 {
         device.push(format!("Takes about {} ms to play, as the phone states it. The lyrics wait for it", f.device_delay_ms));
     }
@@ -223,6 +272,21 @@ pub(super) fn stages(f: &Facts) -> Vec<Stage> {
     }];
     if !changed.is_empty() {
         fidelity.push(format!("Changed by: {}", changed.join(", ")));
+    }
+    // And how many times the sample rate is converted before the device, by whom.
+    if f.output_rate > 0 {
+        let by_aoto = f.output_rate != s.sample_rate;
+        fidelity.push(if f.bluetooth && f.system_converts {
+            // Over Bluetooth the phone doesn't state the link's rate: only the app's part is known.
+            format!("Sample rate conversions: {} by Aoto. Android's, for Bluetooth, isn't known", if by_aoto { "1" } else { "none" })
+        } else {
+            match (by_aoto, android_converts) {
+                (false, false) => "Sample rate conversions: none".to_owned(),
+                (true, false) => "Sample rate conversions: 1, by Aoto".to_owned(),
+                (false, true) => "Sample rate conversions: 1, by Android in the phone's mixer".to_owned(),
+                (true, true) => "Sample rate conversions: 2, by Aoto and then by Android".to_owned(),
+            }
+        });
     }
 
     vec![
@@ -271,6 +335,7 @@ pub(super) fn sheet(app: &mut App, ctx: &egui::Context) {
         let device = if out.name.is_empty() { out.detail().to_owned() } else { format!("{} · {}", out.detail(), out.name) };
         let between = if app.automix { Some("Automix between songs".to_owned()) } else { app.crossfade.then(|| format!("Crossfade: {} s", app.crossfade_secs)) };
         let status = &app.audio.status;
+        let hardware = crate::playon::hardware();
         let f = Facts {
             stats,
             info: info.as_ref(),
@@ -287,6 +352,13 @@ pub(super) fn sheet(app: &mut App, ctx: &egui::Context) {
             output_rate: status.output_rate(),
             output_format: status.output_format(),
             buffer_ms: status.output_buffer_ms(),
+            buffer_frames: status.output_buffer_frames(),
+            preamp_db: if app.eq.enabled { crate::eq::Curve::new(&app.eq.settings(), status.output_rate().max(44_100)).headroom_db() } else { 0.0 },
+            // The mixer's rate is the device's for the speaker and a wire; a Bluetooth
+            // link and a USB device run at a rate of their own that Android doesn't state.
+            mixer_rate: if matches!(out.kind, crate::playon::Kind::Phone | crate::playon::Kind::Wired) { hardware.mix_rate } else { 0 },
+            device_rates: hardware.rates.clone(),
+            device_bits: hardware.bits,
             device_delay_ms: crate::playon::output_delay_ms(),
             system_converts: cfg!(target_os = "android"),
             latency_ms: status.latency().as_millis() as u32,
@@ -365,6 +437,11 @@ mod tests {
             output_rate: 48_000,
             output_format: Some((32, true)),
             buffer_ms: Some(46),
+            buffer_frames: Some(2048),
+            preamp_db: 0.0,
+            mixer_rate: 0,
+            device_rates: Vec::new(),
+            device_bits: 0,
             device_delay_ms: 0,
             system_converts: false,
             latency_ms: 56,
@@ -395,7 +472,7 @@ mod tests {
         let s = flac();
         let info = lossless();
         let st = stages(&Facts { info: Some(&info), ..plain(&s) });
-        assert_eq!(lines(&st, "Track"), ["FLAC · Stereo", "44.1 kHz · 16-bit · 966 kbps", "Lossless · This phone", "Gapless: on"]);
+        assert_eq!(lines(&st, "Track"), ["FLAC · Stereo · 966 kbps", "44.1 kHz", "16-bit", "Lossless · This phone", "Gapless: on"]);
         assert_eq!(lines(&st, "Decoder"), ["Symphonia", "16-bit → 32-bit float"]);
     }
 
@@ -403,20 +480,20 @@ mod tests {
     fn a_youtube_stream_is_said_to_be_lossy() {
         let s = opus();
         let st = stages(&Facts { gapless: false, ..plain(&s) });
-        assert_eq!(lines(&st, "Track"), ["Opus in WebM · Stereo", "48 kHz · 133 kbps", "Lossy · YouTube Music", "Gapless: off"]);
+        assert_eq!(lines(&st, "Track"), ["Opus in WebM · Stereo · 133 kbps", "48 kHz", "Lossy · YouTube Music", "Gapless: off"]);
         assert_eq!(lines(&st, "Decoder"), ["Opus (built in)", "To 32-bit float"]);
     }
 
     #[test]
     fn a_lossy_file_from_the_phone_is_not_said_to_come_from_youtube() {
         let s = Stats { codec: "Vorbis".into(), container: Some("Ogg"), origin: Some("This phone".into()), bit_depth: None, ..flac() };
-        assert_eq!(lines(&stages(&plain(&s)), "Track")[2], "Lossy · This phone");
+        assert_eq!(lines(&stages(&plain(&s)), "Track").iter().rev().nth(1).unwrap(), "Lossy · This phone");
     }
 
     #[test]
     fn the_resampler_is_named_with_its_kind_only_when_the_rates_differ() {
         let s = flac();
-        assert_eq!(lines(&stages(&plain(&s)), "Resampler"), ["44.1 kHz → 48 kHz", "Band-limited (windowed sinc, 80 dB), no delay"]);
+        assert_eq!(lines(&stages(&plain(&s)), "Resampler"), ["44.1 kHz → 48 kHz", "Aoto's own, high quality: windowed sinc, 96 taps", "Cutoff: 95% · 80 dB down outside the band", "No delay"]);
         assert_eq!(lines(&stages(&Facts { output_rate: 44_100, ..plain(&s) }), "Resampler"), ["None: the output runs at 44.1 kHz too"]);
         assert_eq!(lines(&stages(&Facts { output_rate: 0, ..plain(&s) }), "Resampler"), ["No output is open"]);
     }
@@ -426,10 +503,10 @@ mod tests {
         let s = flac();
         assert_eq!(
             lines(&stages(&plain(&s)), "DSP"),
-            ["48 kHz · 32-bit float", "Equalizer: off", "Spatial audio: off", "Volume normalization: off", "No limiter: a boost turns the whole song down instead"]
+            ["48 kHz · 32-bit float", "Equalizer: off", "Spatial audio: off", "Volume normalization: off", "Crossfade: off", "No limiter: a boost turns the whole song down instead"]
         );
         let bands = [6.0, 4.0, 1.5, 0.0, 0.0, -2.5, 0.0];
-        let all = Facts { eq: Some(("Bass boost", bands)), bass: 0.5, spatial: Some("Strong"), normalize: true, speed: 1.25, between: Some("Crossfade: 5 s".into()), ..plain(&s) };
+        let all = Facts { eq: Some(("Bass boost", bands)), bass: 0.5, preamp_db: 7.4, spatial: Some("Strong"), normalize: true, speed: 1.25, between: Some("Crossfade: 5 s".into()), ..plain(&s) };
         assert_eq!(
             lines(&stages(&all), "DSP"),
             [
@@ -438,6 +515,7 @@ mod tests {
                 "60 Hz +6 · 150 Hz +4 · 400 Hz +1.5 · 1 kHz 0",
                 "2.4 kHz 0 · 6 kHz \u{2212}2.5 · 15 kHz 0 dB",
                 "Bass boost: 50% (a shelf at 100 Hz, +4.5 dB)",
+                "Preamp: \u{2212}7.4 dB (room for the boost, so nothing clips)",
                 "Spatial audio: Strong",
                 "Volume normalization: on, this song is left as it is",
                 "Speed: 1.25×, pitch kept",
@@ -461,9 +539,9 @@ mod tests {
         let s = flac();
         let st = stages(&plain(&s));
         assert_eq!(lines(&st, "Volume"), ["Aoto plays at full: the phone's volume does the rest", "Phone volume: 9 of 15"]);
-        assert_eq!(lines(&st, "Output"), ["AAudio", "48 kHz · 32-bit float", "Buffer 46 ms · about 56 ms behind"]);
-        let ints = stages(&Facts { output_format: Some((16, false)), buffer_ms: None, volume: None, ..plain(&s) });
-        assert_eq!(lines(&ints, "Output"), ["AAudio", "48 kHz · 32-bit float → 16-bit", "About 56 ms behind"]);
+        assert_eq!(lines(&st, "Output"), ["AAudio", "48 kHz · 32-bit float", "Buffer: 46 ms (2048 frames)", "Latency: about 56 ms"]);
+        let ints = stages(&Facts { output_format: Some((16, false)), buffer_ms: None, buffer_frames: None, volume: None, ..plain(&s) });
+        assert_eq!(lines(&ints, "Output"), ["AAudio", "48 kHz · 32-bit float → 16-bit", "Latency: about 56 ms"]);
         assert_eq!(lines(&ints, "Volume").len(), 1, "no steps to state on a desktop");
     }
 
@@ -472,7 +550,36 @@ mod tests {
         let s = flac();
         let st = stages(&Facts { system_converts: true, ..plain(&s) });
         assert_eq!(lines(&st, "Output").last().unwrap(), "Opened at the song's own rate. If the device runs at another, Android converts it on the way there");
-        assert_eq!(lines(&stages(&plain(&s)), "Output").len(), 3);
+        assert_eq!(lines(&stages(&plain(&s)), "Output").len(), 4);
+    }
+
+    #[test]
+    fn the_device_says_where_android_converts_and_what_it_takes() {
+        let s = flac();
+        // A CD-rate song handed over as it is, on a phone whose mixer runs at 48 kHz.
+        let phone = Facts { output_rate: 44_100, mixer_rate: 48_000, system_converts: true, device: "Phone speaker".into(), ..plain(&s) };
+        let st = stages(&phone);
+        assert_eq!(lines(&st, "Output device"), ["Phone speaker", "The phone mixes at 48 kHz: Android converts 44.1 kHz \u{2192} 48 kHz here"]);
+        assert_eq!(lines(&st, "Fidelity").last().unwrap(), "Sample rate conversions: 1, by Android in the phone's mixer");
+        assert!(!lines(&st, "Output").iter().any(|l| l.contains("If the device runs at another")), "said outright under the device instead");
+        // The song at the mixer's own rate: nothing converts anywhere.
+        let same = stages(&Facts { stats: &Stats { sample_rate: 48_000, ..flac() }, output_rate: 48_000, mixer_rate: 48_000, system_converts: true, ..plain(&s) });
+        assert_eq!(lines(&same, "Output device")[1], "The phone mixes at 48 kHz too: nothing is converted on the way");
+        assert_eq!(lines(&same, "Fidelity").last().unwrap(), "Sample rate conversions: none");
+        // Both convert: the app to its output's rate, Android to the mixer's.
+        let both = stages(&Facts { output_rate: 96_000, mixer_rate: 48_000, system_converts: true, ..plain(&s) });
+        assert_eq!(lines(&both, "Fidelity").last().unwrap(), "Sample rate conversions: 2, by Aoto and then by Android");
+        // What the device takes, as the phone lists it.
+        let buds = Facts { device: "Bluetooth \u{b7} Buds".into(), bluetooth: true, system_converts: true, output_rate: 44_100, device_rates: vec![44_100, 48_000], device_bits: 16, ..plain(&s) };
+        let st = stages(&buds);
+        assert!(lines(&st, "Output device").contains(&"Takes 44.1, 48 kHz \u{b7} up to 16-bit".to_owned()), "{:?}", lines(&st, "Output device"));
+        assert!(lines(&st, "Output device").iter().any(|l| l.starts_with("Runs at the rate set for Bluetooth")));
+        assert_eq!(lines(&st, "Fidelity").last().unwrap(), "Sample rate conversions: none by Aoto. Android's, for Bluetooth, isn't known");
+        let converted = stages(&Facts { output_rate: 48_000, ..buds });
+        assert_eq!(lines(&converted, "Fidelity").last().unwrap(), "Sample rate conversions: 1 by Aoto. Android's, for Bluetooth, isn't known");
+        // Nothing listed, nothing said.
+        assert_eq!(lines(&stages(&plain(&s)), "Output device"), ["Wired"]);
+        assert_eq!(lines(&stages(&Facts { device_bits: 24, ..plain(&s) }), "Output device"), ["Wired", "Takes up to 24-bit"]);
     }
 
     #[test]
@@ -498,13 +605,13 @@ mod tests {
         // A lossless file, nothing switched on, an output at the song's own rate.
         let exact = Facts { info: Some(&info), output_rate: 44_100, ..plain(&s) };
         assert!(changes(&exact).is_empty());
-        assert_eq!(lines(&stages(&exact), "Fidelity"), ["Exact: the output is handed what the file holds"]);
+        assert_eq!(lines(&stages(&exact), "Fidelity"), ["Exact: the output is handed what the file holds", "Sample rate conversions: none"]);
         // The same file into a 48 kHz output, with the equalizer on.
         let changed = Facts { info: Some(&info), eq: Some(("Vocal", [0.0, 0.0, 2.5, 4.0, 3.5, 1.0, -1.5])), ..plain(&s) };
-        assert_eq!(lines(&stages(&changed), "Fidelity"), ["Lossless file, changed on the way", "Changed by: equalizer, resampling"]);
+        assert_eq!(lines(&stages(&changed), "Fidelity"), ["Lossless file, changed on the way", "Changed by: equalizer, resampling", "Sample rate conversions: 1, by Aoto"]);
         // A stream is lossy whatever is done to it.
         let stream = opus();
-        assert_eq!(lines(&stages(&plain(&stream)), "Fidelity"), ["Lossy source, played as it is"]);
+        assert_eq!(lines(&stages(&plain(&stream)), "Fidelity"), ["Lossy source, played as it is", "Sample rate conversions: none"]);
     }
 
     #[test]

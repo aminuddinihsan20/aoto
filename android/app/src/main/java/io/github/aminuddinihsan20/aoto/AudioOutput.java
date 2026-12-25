@@ -121,7 +121,8 @@ final class AudioOutput {
         CharSequence product = device == null ? null : device.getProductName();
         String name = OutputLogic.name(kind, product == null ? null : product.toString(), Build.MODEL);
         int[] steps = OutputLogic.steps(audio.getStreamVolume(AudioManager.STREAM_MUSIC), minVolume(), audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC), audio.isVolumeFixed());
-        String line = OutputLogic.line(kind, name, steps[0], steps[1], offer, OutputLogic.delay(reportedDelay(), kind));
+        String line = OutputLogic.line(kind, name, steps[0], steps[1], offer, OutputLogic.delay(reportedDelay(), kind), mixRate(),
+                device == null ? "" : OutputLogic.rates(device.getSampleRates()), device == null ? 0 : OutputLogic.bits(device.getEncodings()));
         // The volume broadcast comes for every stream: the app hears only of a change.
         if (!line.equals(last)) {
             last = line;
@@ -141,6 +142,16 @@ final class AudioOutput {
             return ms instanceof Integer ? (Integer) ms : -1;
         } catch (ReflectiveOperationException | RuntimeException e) {
             return -1;
+        }
+    }
+
+    /** The rate the phone's own mixer runs at, as Android states it; 0 when it doesn't. */
+    private static int mixRate() {
+        try {
+            String rate = audio.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE);
+            return rate == null ? 0 : Integer.parseInt(rate.trim());
+        } catch (RuntimeException e) {
+            return 0;
         }
     }
 

@@ -30,6 +30,7 @@ public final class OutputLogicTest {
     public static void main(String[] args) {
         Runnable[] tests = {
             OutputLogicTest::the_outputs_delay_is_androids_figure_or_a_usual_one_for_bluetooth,
+            OutputLogicTest::what_a_device_takes_is_read_from_what_android_lists_for_it,
             OutputLogicTest::every_device_type_is_one_of_the_kinds_the_app_names,
             OutputLogicTest::bluetooth_wins_over_a_wire_and_a_wire_over_the_speaker,
             OutputLogicTest::a_hearing_aid_wins_over_everything,
@@ -169,8 +170,8 @@ public final class OutputLogicTest {
     }
 
     private static void the_report_is_one_line_a_name_cannot_break() {
-        same("bluetooth", "1\u001fPixel Buds Pro\u001f7\u001f15\u001f1\u001f180", OutputLogic.line(BLUETOOTH, "Pixel Buds Pro", 7, 15, OFFER_SWITCHER, 180));
-        same("a name with the separator", "1\u001fa b c\u001f0\u001f0\u001f2\u001f0", OutputLogic.line(BLUETOOTH, "a\u001fb\nc", 0, 0, OFFER_BLUETOOTH, 0));
+        same("bluetooth", "1\u001fPixel Buds Pro\u001f7\u001f15\u001f1\u001f180\u001f48000\u001f44100,48000\u001f16", OutputLogic.line(BLUETOOTH, "Pixel Buds Pro", 7, 15, OFFER_SWITCHER, 180, 48000, "44100,48000", 16));
+        same("a name with the separator", "1\u001fa b c\u001f0\u001f0\u001f2\u001f0\u001f0\u001f\u001f0", OutputLogic.line(BLUETOOTH, "a\u001fb\nc", 0, 0, OFFER_BLUETOOTH, 0, -1, "", 0));
     }
 
     private static void the_outputs_delay_is_androids_figure_or_a_usual_one_for_bluetooth() {
@@ -182,6 +183,18 @@ public final class OutputLogicTest {
         same("no figure, the speaker", 0, OutputLogic.delay(0, PHONE));
         same("a figure not to believe is no figure", 180, OutputLogic.delay(5000, BLUETOOTH));
         same("nor for the speaker", 0, OutputLogic.delay(5000, PHONE));
+    }
+
+    private static void what_a_device_takes_is_read_from_what_android_lists_for_it() {
+        same("16-bit only", 16, OutputLogic.bits(new int[] {2}));
+        same("the deepest of several", 24, OutputLogic.bits(new int[] {2, 21}));
+        same("float counts as 32", 32, OutputLogic.bits(new int[] {2, 4}));
+        same("32-bit integers", 32, OutputLogic.bits(new int[] {22}));
+        same("none listed", 0, OutputLogic.bits(new int[] {}));
+        same("a compressed format is not a depth", 0, OutputLogic.bits(new int[] {5, 14}));
+        same("rates, lowest first", "44100,48000,96000", OutputLogic.rates(new int[] {48000, 96000, 44100}));
+        same("none listed", "", OutputLogic.rates(new int[] {}));
+        same("no rate twice, no nonsense", "48000", OutputLogic.rates(new int[] {48000, 48000, 0, -1}));
     }
 
     private static void same(String what, Object expected, Object actual) {
