@@ -17,7 +17,8 @@ pub struct Icon {
 
 /// Every icon, the first being the one a fresh install wears. Keep in step with
 /// `IconLogic.ICONS` and the manifest's entries.
-pub const ALL: [Icon; 5] = [
+// A static, not a const: the app tells the chosen icon by its address.
+pub static ALL: [Icon; 5] = [
     Icon { code: "indigo", name: "Indigo", ground: 0x2F3E9E, drop: 0xDEE0FF, wave: 0x2F3E9E, lined: false },
     Icon { code: "sticker", name: "Sticker", ground: 0xFCE7A2, drop: 0xFFFFFF, wave: 0x33314A, lined: true },
     Icon { code: "sky", name: "Sky", ground: 0xBDE3F6, drop: 0xFFFFFF, wave: 0x33314A, lined: true },
