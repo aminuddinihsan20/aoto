@@ -94,6 +94,22 @@ const MINI_GAP: f32 = 8.0;
 pub const MINI_LIFT: f32 = MINI_H + MINI_GAP;
 
 /// Draw the whole phone frame and the current page in it.
+/// How far a page runs on under the dock, below where the navigation bar would start:
+/// the dock floats, so the page goes on behind it to the screen's edge. Nothing with the
+/// bar (it ends the page), or on a page that shows neither.
+fn dock_strip(dock: bool, nav: bool, inset: f32) -> f32 {
+    if dock && nav { NAV_H + inset } else { 0.0 }
+}
+
+/// [`dock_strip`] for the page showing now: what its last rows and anything floating at
+/// its foot must stay clear of.
+pub fn page_under(app: &App, ctx: &egui::Context) -> f32 {
+    if !crate::platform::phone() {
+        return 0.0;
+    }
+    dock_strip(app.dock, has_nav(&app.page) && !ctx.egui_wants_keyboard_input(), crate::platform::insets(ctx).bottom)
+}
+
 pub fn frame(app: &mut App, ui: &mut Ui, now: f64, screen: Rect) {
     let ctx = ui.ctx().clone();
     let insets = crate::platform::insets(&ctx);
@@ -108,11 +124,12 @@ pub fn frame(app: &mut App, ui: &mut Ui, now: f64, screen: Rect) {
     // of the widgets after it, and the text field being typed in would lose its focus.
     egui::Panel::bottom("phone-nav")
         .resizable(false)
-        .exact_size(if nav { NAV_H + insets.bottom } else { 0.0 })
+        .exact_size(if nav && !app.dock { NAV_H + insets.bottom } else { 0.0 })
         .frame(egui::Frame::new().fill(if material::style().outlined() { material::scheme().surface } else { material::scheme().surface_container }))
         .show_separator_line(false)
         .show(ui, |ui| {
-            // The dock draws the destinations itself, in one card with the song (below).
+            // The dock draws the destinations itself, in one card with the song (below),
+            // over the page: there is no strip of its own behind it.
             if nav && !app.dock {
                 nav_bar(app, ui, insets);
             }
@@ -941,6 +958,13 @@ mod tests {
                 assert!(g.card.top() >= inner.bottom() - NAV_H, "without a song it is no taller than the bar it replaces");
             }
         }
+    }
+
+    #[test]
+    fn a_page_runs_on_behind_the_dock_but_ends_at_the_bar() {
+        assert_eq!(dock_strip(true, true, 24.0), NAV_H + 24.0);
+        assert_eq!(dock_strip(false, true, 24.0), 0.0, "the bar ends the page itself");
+        assert_eq!(dock_strip(true, false, 24.0), 0.0, "settings, or while typing: no dock");
     }
 
     #[test]

@@ -50,6 +50,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     }
     ui.set_opacity(0.15 + 0.85 * t);
     let page = app.page.clone();
+    let under = super::phone::page_under(app, ui.ctx());
     // Each page (each album, each search) keeps its own scroll position.
     let mut area = egui::ScrollArea::vertical().id_salt(("page", &page)).auto_shrink(false);
     if crate::platform::phone() {
@@ -90,7 +91,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Stats => super::stats::page(app, ui),
         }
         // Room to scroll the last rows clear of the player's frosted strip.
-        ui.add_space(96.0);
+        ui.add_space(96.0 + under);
     });
     // Dev hook: YTM_SELECT=<rows> ("0,2") selects those songs of a playlist once it is
     // in, for a screenshot of the selection bar.
@@ -401,7 +402,7 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
         let rows = selection_rows(width, actions.len());
         let height = 8.0 + rows as f32 * m3::TOUCH + 8.0;
         // Above the mini player, which floats over the page's foot while a song is loaded.
-        let lift = if app.current().is_some() { super::phone::MINI_LIFT } else { 0.0 };
+        let lift = super::phone::page_under(app, ctx) + if app.current().is_some() { super::phone::MINI_LIFT } else { 0.0 };
         let bar = Rect::from_min_size(pos2(area.center().x - width / 2.0, area.bottom() - 12.0 - lift - height), vec2(width, height));
         egui::Area::new(egui::Id::unique("selection-bar")).order(egui::Order::Foreground).fixed_pos(bar.min).show(ctx, |ui| {
             ui.allocate_exact_size(bar.size(), Sense::click());
@@ -2010,7 +2011,7 @@ fn library_material(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             if tab == LibTab::Playlists {
                 // Over the page's bottom right corner, clear of the mini player.
                 let view = Rect::from_x_y_ranges(ui.max_rect().x_range(), ui.clip_rect().y_range());
-                let at = m3::fab_rect(view, if app.current().is_some() { super::phone::MINI_LIFT } else { 0.0 });
+                let at = m3::fab_rect(view, super::phone::page_under(app, ui.ctx()) + if app.current().is_some() { super::phone::MINI_LIFT } else { 0.0 });
                 let made = egui::Area::new(egui::Id::unique("library-new-playlist")).order(egui::Order::Middle).fixed_pos(at.min).show(ui.ctx(), |ui| {
                     ui.allocate_exact_size(at.size(), Sense::hover());
                     m3::fab(ui, at, m3::Icon::Drawn(m3::drawn::plus), "New playlist", ui.scope_id().with("fab")).clicked()
