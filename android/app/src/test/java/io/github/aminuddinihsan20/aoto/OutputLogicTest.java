@@ -23,7 +23,8 @@ import java.util.Arrays;
  */
 public final class OutputLogicTest {
     private static final int EARPIECE = 1, SPEAKER = 2, WIRED_HEADSET = 3, WIRED_HEADPHONES = 4, LINE_ANALOG = 5, SCO = 7, A2DP = 8, HDMI = 9,
-            USB_DEVICE = 11, DOCK = 13, TELEPHONY = 18, BUS = 21, USB_HEADSET = 22, HEARING_AID_TYPE = 23, REMOTE_SUBMIX = 25, BLE_HEADSET = 26, BLE_SPEAKER = 27;
+            USB_DEVICE = 11, DOCK = 13, TELEPHONY = 18, BUS = 21, USB_HEADSET = 22, HEARING_AID_TYPE = 23, REMOTE_SUBMIX = 25, BLE_HEADSET = 26, BLE_SPEAKER = 27,
+            BLE_BROADCAST = 30;
 
     private static int failures;
 
@@ -48,6 +49,18 @@ public final class OutputLogicTest {
             OutputLogicTest::a_fixed_volume_has_no_steps,
             OutputLogicTest::a_volume_asked_for_stays_within_the_streams_range,
             OutputLogicTest::the_report_is_one_line_a_name_cannot_break,
+            OutputLogicTest::music_over_bluetooth_is_a2dp_le_audio_or_a_hearing_aid,
+            OutputLogicTest::the_link_a_call_uses_and_a_microphone_are_not_music_over_bluetooth,
+            OutputLogicTest::a_bluetooth_output_that_connects_is_news,
+            OutputLogicTest::a_device_that_is_not_bluetooth_is_no_news,
+            OutputLogicTest::the_devices_there_when_the_app_starts_have_not_just_connected,
+            OutputLogicTest::a_device_is_news_once_however_often_android_reports_it,
+            OutputLogicTest::headphones_that_went_and_came_back_have_connected_anew,
+            OutputLogicTest::the_same_headphones_reported_as_two_devices_connect_once,
+            OutputLogicTest::music_may_start_by_itself_with_the_player_there_or_the_app_on_screen,
+            OutputLogicTest::music_never_starts_by_itself_during_a_call,
+            OutputLogicTest::music_never_starts_by_itself_while_another_app_has_the_sound_for_a_moment,
+            OutputLogicTest::music_never_starts_by_itself_away_from_the_screen_without_a_player,
         };
         int failedTests = 0;
         for (Runnable test : tests) {
@@ -195,6 +208,91 @@ public final class OutputLogicTest {
         same("rates, lowest first", "44100,48000,96000", OutputLogic.rates(new int[] {48000, 96000, 44100}));
         same("none listed", "", OutputLogic.rates(new int[] {}));
         same("no rate twice, no nonsense", "48000", OutputLogic.rates(new int[] {48000, 48000, 0, -1}));
+    }
+
+    private static void music_over_bluetooth_is_a2dp_le_audio_or_a_hearing_aid() {
+        for (int type : new int[] {A2DP, BLE_HEADSET, BLE_SPEAKER, BLE_BROADCAST, HEARING_AID_TYPE}) {
+            same("type " + type, true, OutputLogic.bluetoothMusic(type, true));
+        }
+    }
+
+    private static void the_link_a_call_uses_and_a_microphone_are_not_music_over_bluetooth() {
+        same("sco", false, OutputLogic.bluetoothMusic(SCO, true));
+        same("a headset's microphone", false, OutputLogic.bluetoothMusic(A2DP, false));
+        same("an le headset's microphone", false, OutputLogic.bluetoothMusic(BLE_HEADSET, false));
+        for (int type : new int[] {EARPIECE, SPEAKER, WIRED_HEADSET, WIRED_HEADPHONES, LINE_ANALOG, HDMI, USB_DEVICE, DOCK, TELEPHONY, BUS, USB_HEADSET, REMOTE_SUBMIX, 99}) {
+            same("type " + type, false, OutputLogic.bluetoothMusic(type, true));
+        }
+    }
+
+    private static void a_bluetooth_output_that_connects_is_news() {
+        OutputLogic.Connections c = new OutputLogic.Connections();
+        same("headphones", true, c.added(41, A2DP, true));
+        same("an le speaker", true, c.added(42, BLE_SPEAKER, true));
+    }
+
+    private static void a_device_that_is_not_bluetooth_is_no_news() {
+        OutputLogic.Connections c = new OutputLogic.Connections();
+        same("wired headphones", false, c.added(7, WIRED_HEADPHONES, true));
+        same("a usb headset", false, c.added(8, USB_HEADSET, true));
+        same("hdmi", false, c.added(9, HDMI, true));
+        same("the speaker", false, c.added(2, SPEAKER, true));
+        same("a bluetooth microphone", false, c.added(10, A2DP, false));
+    }
+
+    private static void the_devices_there_when_the_app_starts_have_not_just_connected() {
+        OutputLogic.Connections c = new OutputLogic.Connections();
+        c.there(2, SPEAKER, true);
+        c.there(41, A2DP, true);
+        // Android reports every device that is there as added when it is first asked.
+        same("the speaker", false, c.added(2, SPEAKER, true));
+        same("the headphones worn at start-up", false, c.added(41, A2DP, true));
+        same("a speaker switched on later", true, c.added(42, A2DP, true));
+    }
+
+    private static void a_device_is_news_once_however_often_android_reports_it() {
+        OutputLogic.Connections c = new OutputLogic.Connections();
+        same("first", true, c.added(41, A2DP, true));
+        same("again", false, c.added(41, A2DP, true));
+    }
+
+    private static void headphones_that_went_and_came_back_have_connected_anew() {
+        OutputLogic.Connections c = new OutputLogic.Connections();
+        c.there(41, A2DP, true);
+        c.removed(41);
+        same("back", true, c.added(41, A2DP, true));
+        c.removed(41);
+        c.removed(41);
+        same("and again, under another id", true, c.added(57, A2DP, true));
+        c.removed(99);
+        same("a device never seen going away changes nothing", false, c.added(57, A2DP, true));
+    }
+
+    private static void the_same_headphones_reported_as_two_devices_connect_once() {
+        // Headphones with a microphone come as two outputs: one for calls, one for music.
+        OutputLogic.Connections c = new OutputLogic.Connections();
+        same("the call's", false, c.added(40, SCO, true));
+        same("the music's", true, c.added(41, A2DP, true));
+    }
+
+    private static void music_may_start_by_itself_with_the_player_there_or_the_app_on_screen() {
+        same("the player runs, the app away", true, OutputLogic.mayResume(false, false, true, false));
+        same("no player yet, the app on screen", true, OutputLogic.mayResume(false, false, false, true));
+        same("both", true, OutputLogic.mayResume(false, false, true, true));
+    }
+
+    private static void music_never_starts_by_itself_during_a_call() {
+        same("the player runs", false, OutputLogic.mayResume(true, false, true, false));
+        same("on screen", false, OutputLogic.mayResume(true, false, true, true));
+    }
+
+    private static void music_never_starts_by_itself_while_another_app_has_the_sound_for_a_moment() {
+        same("the assistant speaks", false, OutputLogic.mayResume(false, true, true, true));
+    }
+
+    private static void music_never_starts_by_itself_away_from_the_screen_without_a_player() {
+        // Android lets no player (its notification, the CPU kept awake) start from the background.
+        same("last time's song, never played, the app away", false, OutputLogic.mayResume(false, false, false, false));
     }
 
     private static void same(String what, Object expected, Object actual) {

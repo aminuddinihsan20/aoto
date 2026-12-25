@@ -169,6 +169,8 @@ impl App {
         self.resume_at = Some(Duration::ZERO);
         // It never started here, so playing it is a new play.
         self.resume_counts = true;
+        // The timer's silence is the listener's wish: no Bluetooth device ends it.
+        self.bluetooth.slept();
         self.show_in_media(&track);
         self.request_art();
         self.refresh_lyrics(track);

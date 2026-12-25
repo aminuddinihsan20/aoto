@@ -499,6 +499,9 @@ pub enum MediaCommand {
     Shuffle,
     /// On to the next way of repeating: all, one song, not at all (a car's button).
     Repeat,
+    /// The headphones were unplugged or went out of reach: pause, though not by the
+    /// listener's hand (`playon::Resume`).
+    OutputGone,
 }
 
 impl MediaCommand {
@@ -513,6 +516,7 @@ impl MediaCommand {
             MediaCommand::Seek(ms) => (6, ms),
             MediaCommand::Shuffle => (7, 0),
             MediaCommand::Repeat => (8, 0),
+            MediaCommand::OutputGone => (9, 0),
         }
     }
 
@@ -526,6 +530,7 @@ impl MediaCommand {
             6 => MediaCommand::Seek(arg),
             7 => MediaCommand::Shuffle,
             8 => MediaCommand::Repeat,
+            9 => MediaCommand::OutputGone,
             _ => return None,
         })
     }
@@ -932,14 +937,14 @@ mod tests {
     #[test]
     fn media_commands_cross_the_activity_as_numbers_and_back_in_order() {
         assert!(take_media_commands().is_empty());
-        let all = [MediaCommand::Toggle, MediaCommand::Next, MediaCommand::Seek(42_000), MediaCommand::Previous, MediaCommand::Play, MediaCommand::Pause, MediaCommand::Shuffle, MediaCommand::Repeat];
+        let all = [MediaCommand::Toggle, MediaCommand::Next, MediaCommand::Seek(42_000), MediaCommand::Previous, MediaCommand::Play, MediaCommand::Pause, MediaCommand::Shuffle, MediaCommand::Repeat, MediaCommand::OutputGone];
         for c in all {
             let (code, arg) = c.to_code();
             push_media_command(code, arg);
         }
         push_media_command(99, 0);
         assert_eq!(take_media_commands(), all, "an unknown code is dropped");
-        assert_eq!((MediaCommand::Shuffle.to_code().0, MediaCommand::Repeat.to_code().0), (7, 8), "PlaybackService.java sends these numbers");
+        assert_eq!((MediaCommand::Shuffle.to_code().0, MediaCommand::Repeat.to_code().0, MediaCommand::OutputGone.to_code().0), (7, 8, 9), "PlaybackService.java sends these numbers");
         assert!(take_media_commands().is_empty());
     }
 

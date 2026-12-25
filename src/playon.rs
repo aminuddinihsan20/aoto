@@ -4,6 +4,7 @@
 //! system's output switcher and for a volume. Nothing here is polled.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const FIELD: char = '\u{1f}';
 
@@ -209,6 +210,57 @@ pub fn set_volume(index: u32) {
     crate::platform::post("output-volume", &index.to_string());
 }
 
+static BLUETOOTH_CONNECTED: AtomicBool = AtomicBool::new(false);
+
+/// The activity: a Bluetooth output (headphones, a speaker, a car) has just connected,
+/// with the phone free for music to start (`OutputLogic.mayResume`).
+pub fn bluetooth_connected() {
+    BLUETOOTH_CONNECTED.store(true, Ordering::SeqCst);
+    crate::platform::wake_ui();
+}
+
+/// Whether one has connected since the last call.
+pub fn take_bluetooth_connected() -> bool {
+    BLUETOOTH_CONNECTED.swap(false, Ordering::SeqCst)
+}
+
+/// "Resume on Bluetooth": what the player remembers for it, which is whether the music
+/// is silent because the listener said so. A connecting device starts only music the
+/// phone itself silenced when its output went, or a song that has not played yet.
+/// (Music another app took the sound from comes back by the activity's own rules,
+/// `FocusLogic.java`, or not at all.)
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Resume {
+    by_hand: bool,
+}
+
+impl Resume {
+    /// Play or pause was pressed (in the app, on the notification, a widget, a headset)
+    /// while the music was `playing` or not: a pause is the listener's own, and a play
+    /// ends it.
+    pub fn toggled(&mut self, playing: bool) {
+        self.by_hand = playing;
+    }
+
+    /// The phone paused the music because its output went (headphones unplugged, or out
+    /// of reach): not the listener's doing.
+    pub fn output_gone(&mut self) {
+        self.by_hand = false;
+    }
+
+    /// The sleep timer stopped the music, as the listener asked it to.
+    pub fn slept(&mut self) {
+        self.by_hand = true;
+    }
+
+    /// A Bluetooth output has just connected: does the music play on? `setting`: the
+    /// listener turned this on; `waiting`: a song is there to play (paused, or one that
+    /// waits for Play); `playing`: it plays already, or is on its way to.
+    pub fn resumes(&self, setting: bool, waiting: bool, playing: bool) -> bool {
+        setting && waiting && !playing && !self.by_hand
+    }
+}
+
 /// How long the slider keeps to what the listener set while the phone hasn't followed.
 const HOLD_SECS: f64 = 1.0;
 
@@ -385,6 +437,78 @@ mod tests {
         assert!(Kind::Phone.lossless_note().unwrap().contains("speaker"));
         assert_eq!(Kind::HearingAid.lossless_note(), None);
         assert_eq!(Kind::Other.lossless_note(), None);
+    }
+
+    /// The listener pressed play, then the headphones went: the phone paused the music.
+    fn silenced_by_the_phone() -> Resume {
+        let mut r = Resume::default();
+        r.toggled(false);
+        r.output_gone();
+        r
+    }
+
+    #[test]
+    fn with_the_setting_off_a_connecting_device_never_starts_the_music() {
+        assert!(!Resume::default().resumes(false, true, false));
+        assert!(!silenced_by_the_phone().resumes(false, true, false), "not even music the headphones' going paused");
+    }
+
+    #[test]
+    fn with_nothing_loaded_there_is_nothing_to_start() {
+        assert!(!Resume::default().resumes(true, false, false));
+        assert!(!silenced_by_the_phone().resumes(true, false, false), "the queue has ended since");
+    }
+
+    #[test]
+    fn music_that_plays_already_is_left_alone() {
+        assert!(!Resume::default().resumes(true, true, true));
+        assert!(!silenced_by_the_phone().resumes(true, true, true));
+    }
+
+    #[test]
+    fn music_the_headphones_going_paused_plays_on_when_they_are_back() {
+        assert!(silenced_by_the_phone().resumes(true, true, false));
+    }
+
+    #[test]
+    fn music_the_listener_paused_stays_paused() {
+        let mut r = Resume::default();
+        r.toggled(false);
+        r.toggled(true);
+        assert!(!r.resumes(true, true, false));
+    }
+
+    #[test]
+    fn last_times_song_that_has_not_played_yet_starts() {
+        assert!(Resume::default().resumes(true, true, false), "nobody paused it");
+    }
+
+    #[test]
+    fn pressing_play_ends_the_listeners_pause() {
+        let mut r = Resume::default();
+        r.toggled(true);
+        r.toggled(false);
+        r.output_gone();
+        assert!(r.resumes(true, true, false));
+    }
+
+    #[test]
+    fn music_the_sleep_timer_stopped_stays_stopped() {
+        let mut r = Resume::default();
+        r.toggled(false);
+        r.slept();
+        assert!(!r.resumes(true, true, false), "the listener asked for the silence");
+        r.toggled(false);
+        r.output_gone();
+        assert!(r.resumes(true, true, false), "until they press play again");
+    }
+
+    #[test]
+    fn a_connection_is_told_to_the_app_once() {
+        assert!(!take_bluetooth_connected());
+        bluetooth_connected();
+        assert!(take_bluetooth_connected());
+        assert!(!take_bluetooth_connected());
     }
 
     #[test]

@@ -152,6 +152,13 @@ extern "system" fn Java_io_github_aminuddinihsan20_aoto_AudioOutput_nativeOutput
     aoto::playon::set_output_line(&line);
 }
 
+/// A Bluetooth output has just connected, with the phone free for music to start
+/// (AudioOutput.java): the app plays on, if it is set to and has something to.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_aminuddinihsan20_aoto_AudioOutput_nativeBluetoothConnected(_env: Jni, _class: Jni) {
+    aoto::playon::bluetooth_connected();
+}
+
 /// A car (Android Auto) connected, or the last one left (AutoBrowserService.java).
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_aminuddinihsan20_aoto_AutoBrowserService_nativeConnected(_env: Jni, _class: Jni, on: u8) {

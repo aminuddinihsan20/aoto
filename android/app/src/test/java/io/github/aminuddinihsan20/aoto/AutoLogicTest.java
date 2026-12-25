@@ -198,8 +198,8 @@ public final class AutoLogicTest {
         same("something else", 0, AutoLogic.command("com.example.OTHER"));
         same("nothing", 0, AutoLogic.command(null));
         // src/platform.rs (MediaCommand) counts them the same.
-        same("the numbers", new int[] {1, 2, 3, 4, 5, 6, 7, 8},
-                new int[] {AutoLogic.PLAY, AutoLogic.PAUSE, AutoLogic.TOGGLE, AutoLogic.NEXT, AutoLogic.PREVIOUS, AutoLogic.SEEK, AutoLogic.SHUFFLE, AutoLogic.REPEAT});
+        same("the numbers", new int[] {1, 2, 3, 4, 5, 6, 7, 8, 9},
+                new int[] {AutoLogic.PLAY, AutoLogic.PAUSE, AutoLogic.TOGGLE, AutoLogic.NEXT, AutoLogic.PREVIOUS, AutoLogic.SEEK, AutoLogic.SHUFFLE, AutoLogic.REPEAT, AutoLogic.OUTPUT_GONE});
     }
 
     private static void the_repeat_button_says_how_the_queue_repeats() {

@@ -24,6 +24,9 @@ public final class FocusLogicTest {
             FocusLogicTest::another_player_taking_over_for_good_pauses_and_nothing_comes_back,
             FocusLogicTest::a_sound_that_only_asks_for_quiet_changes_nothing,
             FocusLogicTest::after_losing_the_sound_for_good_it_is_asked_for_again,
+            FocusLogicTest::the_sound_is_lent_from_a_moments_loss_until_it_is_back,
+            FocusLogicTest::the_sound_is_lent_whether_or_not_music_played_when_it_was_taken,
+            FocusLogicTest::a_sound_taken_for_good_or_only_turned_down_is_not_lent,
         };
         for (Runnable t : tests) {
             t.run();
@@ -115,5 +118,35 @@ public final class FocusLogicTest {
         yes(!f.mustAsk(), "a moment's loss keeps the request");
         f.changed(LOSS, false);
         yes(f.mustAsk(), "lost for good: the next play asks again");
+    }
+
+    static void the_sound_is_lent_from_a_moments_loss_until_it_is_back() {
+        FocusLogic f = new FocusLogic();
+        f.granted();
+        yes(!f.lent(), "held: not lent");
+        f.changed(LOSS_TRANSIENT, true);
+        yes(f.lent(), "a call has it");
+        f.pausedByHand();
+        yes(f.lent(), "a pause by hand does not bring it back");
+        f.changed(GAIN, false);
+        yes(!f.lent(), "back");
+    }
+
+    static void the_sound_is_lent_whether_or_not_music_played_when_it_was_taken() {
+        FocusLogic f = new FocusLogic();
+        f.granted();
+        same(f.changed(LOSS_TRANSIENT, false), NOTHING, "nothing plays: nothing to pause");
+        yes(f.lent(), "but nothing is to start meanwhile");
+        yes(!f.resumes(), "and nothing comes back by itself");
+    }
+
+    static void a_sound_taken_for_good_or_only_turned_down_is_not_lent() {
+        FocusLogic f = new FocusLogic();
+        f.granted();
+        f.changed(LOSS_TRANSIENT_CAN_DUCK, true);
+        yes(!f.lent(), "turned down for a moment: the music plays on");
+        f.changed(LOSS_TRANSIENT, true);
+        f.changed(LOSS, false);
+        yes(!f.lent(), "taken for good: the next play asks for it again");
     }
 }

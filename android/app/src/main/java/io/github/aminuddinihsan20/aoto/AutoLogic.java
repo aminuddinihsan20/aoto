@@ -31,8 +31,11 @@ final class AutoLogic {
     /** How long a load waits for an app that is starting. */
     static final long PATIENCE_MS = 3000;
 
-    /** The player's commands, as src/platform.rs (MediaCommand) counts them. */
-    static final int PLAY = 1, PAUSE = 2, TOGGLE = 3, NEXT = 4, PREVIOUS = 5, SEEK = 6, SHUFFLE = 7, REPEAT = 8;
+    /**
+     * The player's commands, as src/platform.rs (MediaCommand) counts them. OUTPUT_GONE
+     * is the pause for headphones that were unplugged or went out of reach.
+     */
+    static final int PLAY = 1, PAUSE = 2, TOGGLE = 3, NEXT = 4, PREVIOUS = 5, SEEK = 6, SHUFFLE = 7, REPEAT = 8, OUTPUT_GONE = 9;
 
     /** The car's two extra buttons. */
     static final String ACTION_SHUFFLE = "io.github.aminuddinihsan20.aoto.SHUFFLE";

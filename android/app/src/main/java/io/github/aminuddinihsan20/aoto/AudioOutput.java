@@ -25,6 +25,8 @@ import java.util.List;
  * "Play on": tells the app where Android sends the music (the phone's speaker, a
  * Bluetooth or wired device) and the media volume, whenever either changes, and opens
  * Android's output switcher for it. Android does the switching; the app only shows it.
+ * It also tells the app when a Bluetooth output has just connected, for "Resume on
+ * Bluetooth" (OutputLogic.Connections; the app decides what follows).
  *
  * No permission is needed: a device's name comes with the audio device
  * (AudioDeviceInfo.getProductName), not from Bluetooth, and a device that gives none is
@@ -33,6 +35,9 @@ import java.util.List;
 final class AudioOutput {
     // Implemented in android/rust/src/lib.rs.
     private static native void nativeOutput(String line);
+
+    /** A Bluetooth output has just connected, with the phone free for music to start. */
+    private static native void nativeBluetoothConnected();
 
     /** What Android's volume keys and panel broadcast; not a public constant, but the one Media3 listens to as well. */
     private static final String VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION";
@@ -50,6 +55,7 @@ final class AudioOutput {
     private static AudioManager audio;
     private static int offer;
     private static String last = "";
+    private static final OutputLogic.Connections connections = new OutputLogic.Connections();
 
     private AudioOutput() {
     }
@@ -66,15 +72,27 @@ final class AudioOutput {
         }
         offer = offer(app);
         Handler main = new Handler(Looper.getMainLooper());
-        // A device plugged in, connected or gone.
+        // A device plugged in, connected or gone. What is connected already is reported
+        // as added too, as soon as this is registered: those are noted first.
+        noteConnected();
         audio.registerAudioDeviceCallback(new AudioDeviceCallback() {
             @Override
             public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+                boolean bluetooth = false;
+                for (AudioDeviceInfo device : added) {
+                    bluetooth |= connections.added(device.getId(), device.getType(), device.isSink());
+                }
+                if (bluetooth && OutputLogic.mayResume(audio.getMode() != AudioManager.MODE_NORMAL, PlaybackService.soundLent(), PlaybackService.running(), MainActivity.onScreen())) {
+                    nativeBluetoothConnected();
+                }
                 changed();
             }
 
             @Override
             public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
+                for (AudioDeviceInfo device : removed) {
+                    connections.removed(device.getId());
+                }
                 changed();
             }
         }, main);
@@ -108,10 +126,21 @@ final class AudioOutput {
         report();
     }
 
-    /** Look again: the app is back on screen, maybe from the output switcher or the settings. */
+    /**
+     * Look again: the app is back on screen, maybe from the output switcher or the
+     * settings. A device that connected while it was away has not just connected,
+     * should Android only tell of it now.
+     */
     static void refresh() {
         if (audio != null) {
+            noteConnected();
             report();
+        }
+    }
+
+    private static void noteConnected() {
+        for (AudioDeviceInfo device : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            connections.there(device.getId(), device.getType(), device.isSink());
         }
     }
 

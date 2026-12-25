@@ -48,6 +48,9 @@ public class MainActivity extends GameActivity {
 
     private static volatile boolean appRunning;
 
+    /** Between onStart and onStop: the app is what the listener sees. */
+    private static volatile boolean onScreen;
+
     /**
      * Whether the Rust app runs in this process. It starts with this activity and the
      * process ends with it, so a process without it (started for a widget alone) has no
@@ -71,6 +74,11 @@ public class MainActivity extends GameActivity {
             toldLight = light;
             nativeSystemLight(light == 1);
         }
+    }
+
+    /** Whether the app is on screen. Then Android lets the player service start. */
+    static boolean onScreen() {
+        return onScreen;
     }
 
     /** The next job the app asks of Java ("id kind arg" joined by U+001F), or empty. */
@@ -391,12 +399,14 @@ public class MainActivity extends GameActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        onScreen = true;
         nativeSetBackground(false);
         AudioOutput.refresh();
     }
 
     @Override
     protected void onStop() {
+        onScreen = false;
         nativeSetBackground(true);
         super.onStop();
     }

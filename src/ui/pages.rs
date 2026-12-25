@@ -3087,6 +3087,11 @@ pub(super) fn settings_row(app: &mut App, ui: &mut Ui, row: Row) {
                 }
             });
         }
+        Row::ResumeOnBluetooth => {
+            setting_row(ui, "Resume on Bluetooth", Some("Resumes playback when Bluetooth headphones or a speaker connect, unless you paused it yourself."), |ui| {
+                toggle(ui, &mut app.resume_on_bluetooth, "Resume on Bluetooth");
+            });
+        }
         Row::HiRes => {
             let shown = setting_row(ui, "Hi-Res audio", Some("Addon servers that serve hi-res copies of songs. When one has the song, its copy plays instead of YouTube's, and its quality shows in the player."), |_| {});
             // The desktop's one page keeps the list under its row whatever is searched.

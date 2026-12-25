@@ -17,6 +17,7 @@ impl App {
     pub(super) fn pump(&mut self, now: f64) {
         self.tick_sleep();
         self.media_notification();
+        self.resume_for_bluetooth();
         self.auto_tick();
         self.apply_storage();
         let cover = self.media_cover.lock().unwrap().take();
@@ -772,7 +773,11 @@ impl App {
                 MediaCommand::Seek(ms) => self.seek_to(std::time::Duration::from_millis(ms.max(0) as u64)),
                 MediaCommand::Shuffle => self.shuffle_upcoming(),
                 MediaCommand::Repeat => self.queue.repeat = self.queue.repeat.next(),
-                MediaCommand::Play | MediaCommand::Pause => {}
+                MediaCommand::OutputGone if self.playing() => {
+                    self.toggle();
+                    self.bluetooth.output_gone();
+                }
+                MediaCommand::Play | MediaCommand::Pause | MediaCommand::OutputGone => {}
             }
         }
         let now_playing = match self.playing_track() {
@@ -794,6 +799,24 @@ impl App {
             None => crate::platform::NowPlaying::default(),
         };
         crate::platform::set_now_playing(&now_playing);
+    }
+
+    /// "Resume on Bluetooth": a Bluetooth output has just connected, and the music plays
+    /// on unless the listener paused it (`playon::Resume`). From `pump`, so with the
+    /// activity away too.
+    fn resume_for_bluetooth(&mut self) {
+        if !crate::playon::take_bluetooth_connected() {
+            return;
+        }
+        // A song the player holds, or one that waits for Play without being loaded;
+        // not a queue that has played to its end.
+        let loaded = self.audio.status.playing_gen.load(Ordering::Relaxed) == self.generation;
+        let waiting = self.queue.index.is_some() && (loaded || self.resume_at.is_some());
+        let resume = self.bluetooth.resumes(self.resume_on_bluetooth, waiting, self.playing() || self.buffering);
+        log::info!("a Bluetooth output connected: {}", if resume { "the music plays on" } else { "nothing to start" });
+        if resume {
+            self.toggle();
+        }
     }
 }
 

@@ -415,6 +415,9 @@ pub struct App {
     high_quality: bool,
     /// Play an official music video as its song version when one is found.
     play_songs: bool,
+    /// "Resume on Bluetooth" (a phone's setting), and what it remembers of the player.
+    resume_on_bluetooth: bool,
+    bluetooth: crate::playon::Resume,
     /// The song version playing in place of the current music video.
     playing_as: Option<PlayingAs>,
     /// The output device picked in settings (cpal's id and its name, for when it's not
@@ -841,6 +844,8 @@ impl App {
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
             high_quality: get("high_quality").is_none_or(|v| v == "1"),
             play_songs: get("play_songs").is_none_or(|v| v == "1"),
+            resume_on_bluetooth: get("resume_on_bluetooth").is_some_and(|v| v == "1"),
+            bluetooth: Default::default(),
             playing_as: None,
             output_device: get("output_device").filter(|d| !d.is_empty()).map(|id| (id, get("output_device_name").unwrap_or_default())),
             output_devices: Vec::new(),
@@ -1847,6 +1852,7 @@ impl eframe::App for App {
         storage.set_string("log_volume", b(self.log_volume));
         storage.set_string("high_quality", b(self.high_quality));
         storage.set_string("play_songs", b(self.play_songs));
+        storage.set_string("resume_on_bluetooth", b(self.resume_on_bluetooth));
         let folder = crate::downloads::folder();
         storage.set_string("download_dir", if folder == crate::downloads::default_folder() { String::new() } else { folder.display().to_string() });
         storage.set_string("download_wifi_only", b(self.downloads.queue.wifi_only()));

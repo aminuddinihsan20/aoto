@@ -106,6 +106,7 @@ pub enum Row {
     Crossfade,
     CrossfadeLength,
     SkipNonMusic,
+    ResumeOnBluetooth,
     Equalizer,
     SpatialAudio,
     SpatialStrength,
@@ -152,7 +153,7 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Row; 55] = [
+    pub const ALL: [Row; 56] = [
         Row::Account,
         Row::Channel,
         Row::ListenTogether,
@@ -165,6 +166,7 @@ impl Row {
         Row::Crossfade,
         Row::CrossfadeLength,
         Row::SkipNonMusic,
+        Row::ResumeOnBluetooth,
         Row::Equalizer,
         Row::SpatialAudio,
         Row::SpatialStrength,
@@ -214,8 +216,9 @@ impl Row {
     /// and leaves the loudness to the system's volume (`platform::app_volume`), so the
     /// switch would change nothing there.
     pub fn shown(self, phone: bool) -> bool {
-        // Why the app closed is the phone's to tell (Android keeps the record): a phone only.
-        !(phone && self == Row::LogVolume) && (phone || self != Row::Closings)
+        // Why the app closed is the phone's to tell (Android keeps the record), and only a
+        // phone hears of a Bluetooth device connecting: a phone only.
+        !(phone && self == Row::LogVolume) && (phone || !matches!(self, Row::Closings | Row::ResumeOnBluetooth))
     }
 
     /// Where the row lives: its category, and the group of that category's page it is
@@ -227,6 +230,7 @@ impl Row {
             Row::ClearHistory => (C::Account, "Listening history"),
             Row::PlaybackSpeed | Row::KeepPitch => (C::Playback, super::speed::SETTINGS_GROUP),
             Row::Autoplay | Row::Gapless | Row::Automix | Row::Crossfade | Row::CrossfadeLength | Row::SkipNonMusic => (C::Playback, "Between songs"),
+            Row::ResumeOnBluetooth => (C::Playback, "Devices"),
             Row::Equalizer | Row::SpatialAudio | Row::SpatialStrength | Row::Normalize | Row::LogVolume => (C::Sound, "Sound"),
             Row::QualityWifi | Row::QualityMobile | Row::HiRes | Row::Lossless | Row::PreferAtmos | Row::DisableDirect | Row::PlaySongs => (C::Sound, "Quality"),
             Row::LosslessDownloads | Row::LyricsInFiles | Row::SyncPlaylists | Row::DownloadFolder => (C::Downloads, ""),
@@ -423,7 +427,7 @@ mod tests {
         use Category as C;
         let rows = |c: Category| c.rows().collect::<Vec<_>>();
         assert_eq!(rows(C::Account), [Row::Account, Row::Channel, Row::ListenTogether, Row::ClearHistory]);
-        assert_eq!(rows(C::Playback), [Row::PlaybackSpeed, Row::KeepPitch, Row::Autoplay, Row::Gapless, Row::Automix, Row::Crossfade, Row::CrossfadeLength, Row::SkipNonMusic]);
+        assert_eq!(rows(C::Playback), [Row::PlaybackSpeed, Row::KeepPitch, Row::Autoplay, Row::Gapless, Row::Automix, Row::Crossfade, Row::CrossfadeLength, Row::SkipNonMusic, Row::ResumeOnBluetooth]);
         assert_eq!(rows(C::Sound), [Row::Equalizer, Row::SpatialAudio, Row::SpatialStrength, Row::Normalize, Row::QualityWifi, Row::QualityMobile, Row::HiRes, Row::Lossless, Row::PreferAtmos, Row::DisableDirect, Row::PlaySongs]);
         assert_eq!(rows(C::Downloads), [Row::LosslessDownloads, Row::LyricsInFiles, Row::SyncPlaylists, Row::DownloadFolder]);
         assert_eq!(rows(C::Lyrics), [Row::Romanization, Row::Translation, Row::TranslateInto, Row::TranslateOtherwise, Row::TextSize, Row::TimingOffset, Row::WordTrim, Row::LineTrim, Row::LyricsSources]);
@@ -438,11 +442,13 @@ mod tests {
     fn the_logarithmic_volume_is_a_desktop_setting() {
         assert!(Row::LogVolume.shown(false), "the desktop keeps it");
         assert!(!Row::LogVolume.shown(true), "a phone plays at full, so it would change nothing");
-        for row in Row::ALL.into_iter().filter(|r| *r != Row::LogVolume && *r != Row::Closings) {
+        for row in Row::ALL.into_iter().filter(|r| ![Row::LogVolume, Row::Closings, Row::ResumeOnBluetooth].contains(r)) {
             assert!(row.shown(true) && row.shown(false), "{row:?} stays on both");
         }
         // Why the app closed is the phone's to tell: Android keeps that record.
         assert!(Row::Closings.shown(true) && !Row::Closings.shown(false));
+        // Only a phone hears of a Bluetooth device connecting (AudioOutput.java).
+        assert!(Row::ResumeOnBluetooth.shown(true) && !Row::ResumeOnBluetooth.shown(false));
         assert!(Row::LogVolume.place().0 == Category::Sound && !Category::Sound.rows().any(|r| r == Row::LogVolume), "and it is on no phone page");
     }
 
@@ -458,7 +464,11 @@ mod tests {
     #[test]
     fn a_categorys_page_keeps_its_rows_in_their_groups() {
         assert_eq!(groups(Category::Sound), [("Sound", vec![Row::Equalizer, Row::SpatialAudio, Row::SpatialStrength, Row::Normalize]), ("Quality", vec![Row::QualityWifi, Row::QualityMobile, Row::HiRes, Row::Lossless, Row::PreferAtmos, Row::DisableDirect, Row::PlaySongs])]);
-        assert_eq!(groups(Category::Playback), [("Playback speed", vec![Row::PlaybackSpeed, Row::KeepPitch]), ("Between songs", vec![Row::Autoplay, Row::Gapless, Row::Automix, Row::Crossfade, Row::CrossfadeLength, Row::SkipNonMusic])], "the speed and its pitch switch are a card of their own");
+        assert_eq!(
+            groups(Category::Playback),
+            [("Playback speed", vec![Row::PlaybackSpeed, Row::KeepPitch]), ("Between songs", vec![Row::Autoplay, Row::Gapless, Row::Automix, Row::Crossfade, Row::CrossfadeLength, Row::SkipNonMusic]), ("Devices", vec![Row::ResumeOnBluetooth])],
+            "the speed and its pitch switch are a card of their own, and so is what a connecting device does"
+        );
         assert_eq!(groups(Category::Downloads).len(), 1, "a page of one group");
         assert_eq!(groups(Category::Appearance).iter().map(|g| g.0).collect::<Vec<_>>(), ["Theme", "Motion", "More", "Artist pages"]);
         for category in Category::ALL {

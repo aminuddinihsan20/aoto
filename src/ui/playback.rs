@@ -562,6 +562,9 @@ impl App {
         if self.queue.index.is_none() {
             return;
         }
+        // A pause from here is the listener's own until the next play: no Bluetooth
+        // device that connects starts the music again meanwhile.
+        self.bluetooth.toggled(self.playing());
         if self.jam.active() && !(self.jam.locked() && !self.playing()) {
             // Play and pause are the room's to know, so say so here first: that keeps the
             // sync from walking us straight back to the room's still-unmoved state while

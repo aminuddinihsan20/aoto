@@ -105,9 +105,11 @@ public class PlaybackService extends Service {
     private final BroadcastReceiver noisy = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            // Headphones unplugged: stop, as every music app does, and stay stopped.
+            // Headphones unplugged, or out of reach: stop, as every music app does, and
+            // stay stopped whoever has the sound. Said as that and not as a pause, so that
+            // the app can play on when a Bluetooth device connects, if it is set to.
             focusLogic.pausedByHand();
-            nativeMediaCommand(PAUSE, 0);
+            nativeMediaCommand(AutoLogic.OUTPUT_GONE, 0);
         }
     };
 
@@ -190,6 +192,11 @@ public class PlaybackService extends Service {
     /** Does the player service run? Then it is the one that tells the session what plays. */
     static boolean running() {
         return running != null;
+    }
+
+    /** Does another app have the sound for a moment (a call, the assistant), as far as the player was told? */
+    static boolean soundLent() {
+        return running != null && running.focusLogic.lent();
     }
 
     /** What the session carries changed (a car came or went, its queue arrived): say what plays again, as it is now. */

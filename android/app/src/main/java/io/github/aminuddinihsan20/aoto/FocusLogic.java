@@ -14,6 +14,8 @@ final class FocusLogic {
     private boolean held;
     /** The music was playing when the sound was taken for a moment, and is to play on. */
     private boolean resume;
+    /** The sound is with another app for a moment, whether or not music played then. */
+    private boolean lent;
 
     /** The system granted the request. */
     void granted() {
@@ -28,6 +30,14 @@ final class FocusLogic {
     /** Is the music paused only until the sound comes back? */
     boolean resumes() {
         return resume;
+    }
+
+    /**
+     * Does another app have the sound for a moment (a call, the assistant)? Nothing is
+     * to start playing by itself until it is back.
+     */
+    boolean lent() {
+        return lent;
     }
 
     /** The player's state as last seen: music that plays again has nothing to resume. */
@@ -48,8 +58,10 @@ final class FocusLogic {
             case LOSS:
                 held = false;
                 resume = false;
+                lent = false;
                 return playing ? PAUSE : NOTHING;
             case LOSS_TRANSIENT:
+                lent = true;
                 if (playing) {
                     resume = true;
                     return PAUSE;
@@ -57,6 +69,7 @@ final class FocusLogic {
                 return NOTHING;
             case GAIN:
                 held = true;
+                lent = false;
                 if (resume) {
                     resume = false;
                     return playing ? NOTHING : PLAY;

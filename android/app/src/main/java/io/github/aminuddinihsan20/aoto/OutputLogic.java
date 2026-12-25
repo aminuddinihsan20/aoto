@@ -1,10 +1,13 @@
 package io.github.aminuddinihsan20.aoto;
 
+import java.util.HashSet;
+
 /**
  * What "Play on" decides, apart from Android so it can be checked on a desktop
  * (`sh android/test-java.sh`): which of the connected devices the music plays through,
- * what it is called, how the output switcher is opened on each Android, and the media
- * volume's steps. Device types are AudioDeviceInfo's TYPE_ numbers.
+ * what it is called, how the output switcher is opened on each Android, the media
+ * volume's steps, and whether a Bluetooth output has just connected with the phone free
+ * for music to start. Device types are AudioDeviceInfo's TYPE_ numbers.
  */
 final class OutputLogic {
     /** The kinds of output the app names (src/playon.rs counts them the same). */
@@ -176,6 +179,66 @@ final class OutputLogic {
     /** The stream's volume for a step of the app's slider. */
     static int index(int step, int min, int max) {
         return (int) Math.max(min, Math.min((long) step + min, max));
+    }
+
+    /**
+     * Whether a device plays music over Bluetooth: A2DP, LE Audio, a hearing aid. Not
+     * SCO, the link a call uses (headphones with a microphone are reported as that too),
+     * and not a microphone. What "Resume on Bluetooth" takes for Bluetooth.
+     */
+    static boolean bluetoothMusic(int deviceType, boolean sink) {
+        if (!sink) {
+            return false;
+        }
+        switch (deviceType) {
+            case 8: // Bluetooth A2DP
+            case 23: // hearing aid
+            case 26: // LE Audio headset
+            case 27: // LE Audio speaker
+            case 30: // LE Audio broadcast
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * The Bluetooth outputs that are connected, by AudioDeviceInfo's ids, for "Resume on
+     * Bluetooth": which of the devices Android reports as added has just connected. It
+     * reports every device that is there as added when it is first asked, and those are
+     * no news.
+     */
+    static final class Connections {
+        private final HashSet<Integer> known = new HashSet<>();
+
+        /** This device is there now (the app starts, or is back on screen): it has not just connected. */
+        void there(int id, int deviceType, boolean sink) {
+            if (bluetoothMusic(deviceType, sink)) {
+                known.add(id);
+            }
+        }
+
+        /** Android says this device was added: has a Bluetooth output just connected? */
+        boolean added(int id, int deviceType, boolean sink) {
+            return bluetoothMusic(deviceType, sink) && known.add(id);
+        }
+
+        /** Gone: when it is back, it has connected anew. */
+        void removed(int id) {
+            known.remove(id);
+        }
+    }
+
+    /**
+     * Whether the phone is free for music to start by itself when a Bluetooth output
+     * connects. Not during a call, and not while another app has the sound for a moment
+     * (FocusLogic: the music comes back by itself then, if it is to). Away from the
+     * screen only with the player there already: Android lets no player (its
+     * notification, the CPU kept awake) start from the background, and a process without
+     * one may hear of the device long after it connected.
+     */
+    static boolean mayResume(boolean call, boolean soundLent, boolean playerRuns, boolean onScreen) {
+        return !call && !soundLent && (playerRuns || onScreen);
     }
 
     /**
