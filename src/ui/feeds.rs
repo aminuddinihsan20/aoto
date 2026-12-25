@@ -45,6 +45,11 @@ impl Feeds {
         self.by_mood.get(mood)
     }
 
+    /// Every shelf of every feed kept, whatever its mood.
+    pub fn shelves(&self) -> impl Iterator<Item = &Shelf> {
+        self.by_mood.values().flat_map(|f| f.shelves.iter())
+    }
+
     pub fn clear(&mut self) {
         self.by_mood.clear();
     }
@@ -82,6 +87,17 @@ mod tests {
         assert!(feeds.of("Sad").is_none(), "not seen yet");
         feeds.keep(Feed { chips: vec![chip("Relax", true)], shelves: vec![shelf("Calmer")], continuation: None });
         assert_eq!(feeds.of("Relax").unwrap().shelves[0].title, "Calmer", "the newer answer replaces the older");
+    }
+
+    #[test]
+    fn the_shelves_of_every_mood_seen_can_be_listed() {
+        let mut feeds = Feeds::default();
+        assert_eq!(feeds.shelves().count(), 0);
+        feeds.keep(Feed { chips: vec![chip("Relax", false)], shelves: vec![shelf("Quick picks"), shelf("Listen again")], continuation: None });
+        feeds.keep(Feed { chips: vec![chip("Relax", true)], shelves: vec![shelf("Calm")], continuation: None });
+        let mut titles: Vec<&str> = feeds.shelves().map(|s| s.title.as_str()).collect();
+        titles.sort();
+        assert_eq!(titles, ["Calm", "Listen again", "Quick picks"]);
     }
 
     #[test]

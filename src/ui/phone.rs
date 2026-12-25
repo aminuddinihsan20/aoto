@@ -32,7 +32,7 @@ impl Tab {
             Page::Search(_) => Tab::Search,
             Page::Library(_) => Tab::Library,
             Page::Downloads | Page::LocalFolder(_) | Page::LocalAlbum(_) | Page::LocalArtist(_) | Page::LocalSongs | Page::Downloaded(_) => Tab::Downloads,
-            Page::Album(_) | Page::Playlist(_) | Page::Artist(_) | Page::Settings | Page::SettingsCategory(_) | Page::Transfer | Page::Equalizer | Page::Stats => last,
+            Page::Album(_) | Page::Playlist(_) | Page::Artist(_) | Page::Settings | Page::SettingsCategory(_) | Page::Transfer | Page::Equalizer | Page::Stats | Page::CustomizeHome => last,
         }
     }
 
@@ -218,6 +218,7 @@ fn page_name(page: &Page) -> Option<&'static str> {
     match page {
         Page::Equalizer => Some("Equalizer"),
         Page::Stats => Some("Listening stats"),
+        Page::CustomizeHome => Some("Customize Home"),
         _ => None,
     }
 }
@@ -238,7 +239,7 @@ fn bar_ends(page: &Page) -> Ends {
         Page::Home | Page::Library(_) | Page::Downloads => Ends::Account { action: true },
         // The equalizer's switch stands there, drawn by its page.
         Page::Album(_) | Page::Playlist(_) | Page::Equalizer => Ends::Page,
-        Page::Settings | Page::SettingsCategory(_) | Page::Stats => Ends::Nothing,
+        Page::Settings | Page::SettingsCategory(_) | Page::Stats | Page::CustomizeHome => Ends::Nothing,
         _ => Ends::Account { action: false },
     }
 }
@@ -727,7 +728,7 @@ mod tests {
 
     #[test]
     fn a_page_opened_from_a_tab_keeps_that_tab() {
-        for page in [Page::Album("a".into()), Page::Artist("a".into()), Page::Playlist("p".into()), Page::Settings, Page::Transfer, Page::Equalizer, Page::Stats] {
+        for page in [Page::Album("a".into()), Page::Artist("a".into()), Page::Playlist("p".into()), Page::Settings, Page::Transfer, Page::Equalizer, Page::Stats, Page::CustomizeHome] {
             assert_eq!(Tab::of(&page, Tab::Library), Tab::Library, "{page:?}");
             assert_eq!(Tab::of(&page, Tab::Search), Tab::Search, "{page:?}");
         }
@@ -754,6 +755,7 @@ mod tests {
         assert!(!Tab::is_root(&Page::Settings));
         assert!(!Tab::is_root(&Page::Equalizer));
         assert!(!Tab::is_root(&Page::Stats));
+        assert!(!Tab::is_root(&Page::CustomizeHome));
         assert!(!Tab::is_root(&Page::New));
     }
 
@@ -908,13 +910,15 @@ mod tests {
         assert_eq!(bar_ends(&Page::Settings), Ends::Nothing, "the picture is the way to Settings");
         assert_eq!(bar_ends(&Page::Equalizer), Ends::Page, "its switch");
         assert_eq!(bar_ends(&Page::Stats), Ends::Nothing);
+        assert_eq!(bar_ends(&Page::CustomizeHome), Ends::Nothing, "a page of Settings");
         assert_eq!(bar_ends(&Page::SettingsCategory(crate::ui::settings::Category::Sound)), Ends::Nothing);
     }
 
     #[test]
-    fn the_equalizer_and_the_stats_are_named_beside_their_back_arrow() {
+    fn the_equalizer_the_stats_and_customize_home_are_named_beside_their_back_arrow() {
         assert_eq!(page_name(&Page::Equalizer), Some("Equalizer"));
         assert_eq!(page_name(&Page::Stats), Some("Listening stats"));
+        assert_eq!(page_name(&Page::CustomizeHome), Some("Customize Home"));
         assert_eq!(page_name(&Page::Album("a".into())), None, "an album's header names it");
         assert_eq!(page_name(&Page::Home), None);
     }

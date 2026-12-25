@@ -10,7 +10,8 @@ use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pi
 use super::settings::Row;
 use super::{Action, App, LibTab, Page, Selection, m3};
 use crate::backend::compact;
-use crate::model::{Card, ShelfKind, Target, Track};
+use crate::home_layout::{self, Part};
+use crate::model::{Card, Chip, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 
 const CARD: f32 = 180.0;
@@ -89,6 +90,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Downloaded(id) => super::downloading::saved_page(app, ui, id, now),
             Page::Equalizer => super::equalizer::page(app, ui),
             Page::Stats => super::stats::page(app, ui),
+            Page::CustomizeHome => super::home_layout::page(app, ui),
         }
         // Room to scroll the last rows clear of the player's frosted strip.
         ui.add_space(96.0 + under);
@@ -564,30 +566,36 @@ fn update_card(app: &mut App, ui: &mut Ui) {
     ui.add_space(12.0);
 }
 
-/// The card the Home feed leads with, large: the album or playlist that opens the
-/// first shelf of cards to open with one. `(shelf, card)`, or none when no shelf does
-/// (a feed of songs and artists only), and then Home has no hero.
-fn hero_pick(shelves: &[crate::model::Shelf]) -> Option<(usize, usize)> {
-    shelves.iter().position(|s| matches!(&s.kind, ShelfKind::Cards(cards) if matches!(cards.first().map(|c| &c.target), Some(Target::Album(_) | Target::Playlist(_))))).map(|shelf| (shelf, 0))
-}
-
 /// The feed's moods as filter chips, led by "All" (no mood): a tap asks for that feed.
-fn home_chips(app: &mut App, ui: &mut Ui) {
-    let Some(h) = app.home.as_ref().filter(|h| !h.chips.is_empty()) else { return };
-    let all = !h.chips.iter().any(|c| c.selected);
+fn home_chips(ui: &mut Ui, chips: &[Chip], acts: &mut Vec<Action>) {
+    if chips.is_empty() {
+        return;
+    }
+    let all = !chips.iter().any(|c| c.selected);
     let mut pick = None;
     m3::chip_row(ui, "home-chips", super::phone::SIDE, |ui| {
         if m3::filter_chip(ui, "All", all).clicked() && !all {
             pick = Some(None);
         }
-        for c in &h.chips {
+        for c in chips {
             if m3::filter_chip(ui, &c.title, c.selected).clicked() {
                 pick = Some(if c.selected { None } else { c.params.clone() });
             }
         }
     });
     if let Some(params) = pick {
-        app.actions.push(Action::HomeChip(params));
+        acts.push(Action::HomeChip(params));
+    }
+}
+
+/// What Home says of a feed that has shelves and shows none of them: the listener hid
+/// every one in Customize Home, and this is the way back there.
+fn home_all_hidden(ui: &mut Ui, acts: &mut Vec<Action>) {
+    ui.add_space(40.0);
+    ui.label(RichText::new("Every section of Home is hidden").color(theme::text_dim()));
+    ui.add_space(12.0);
+    if pill(ui, "Customize Home", None, false).clicked() {
+        acts.push(Action::Go(Page::CustomizeHome));
     }
 }
 
@@ -621,35 +629,52 @@ fn song_tiles(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut 
 }
 
 /// Home on a phone, in Material 3: the moods as chips, a hero card, the songs as
-/// tiles and the shelves as carousels. (The greeting is the frame's top bar.)
+/// tiles and the shelves as carousels, in the feed's order or the one Customize Home
+/// gave them. (The greeting is the frame's top bar.)
 fn home_material(app: &mut App, ui: &mut Ui, now: f64) {
     update_card(app, ui);
-    home_chips(app, ui);
     // A refresh keeps showing the current feed; the skeleton is only for an empty one.
     if app.home.as_ref().is_none_or(|h| app.home_loading && h.shelves.is_empty()) {
+        // The moods stay above a feed that is on its way, unless they are hidden.
+        if let Some(h) = app.home.as_ref().filter(|_| app.home_layout.shows(home_layout::MOODS)) {
+            home_chips(ui, &h.chips, &mut app.actions);
+        }
         placeholder(app, ui, now, 3, CARD);
         return;
     }
     let rows = Rows::new(app, now);
     let Some(h) = &app.home else { return };
-    if h.shelves.is_empty() {
-        ui.add_space(40.0);
-        ui.label(RichText::new("Nothing here yet").color(theme::text_dim()));
-    }
-    let hero = hero_pick(&h.shelves);
-    if let Some((shelf, card)) = hero
-        && let ShelfKind::Cards(cards) = &h.shelves[shelf].kind
-    {
-        ui.add_space(2.0);
-        m3::hero_card(ui, &h.shelves[shelf].title, &cards[card], &mut app.actions);
-    }
+    let parts = app.home_layout.arrange(super::home_layout::own(h), &h.shelves);
+    let hero = parts.iter().find_map(|p| if let Part::Hero(shelf) = p { Some(*shelf) } else { None });
     let mut more_picks = None;
-    for (i, s) in h.shelves.iter().enumerate() {
+    for part in &parts {
+        // A shelf keeps its place in the feed as its name here, wherever it is drawn:
+        // its sideways scroll is remembered under it.
+        let (i, s) = match *part {
+            Part::Moods => {
+                home_chips(ui, &h.chips, &mut app.actions);
+                continue;
+            }
+            Part::Hero(shelf) => {
+                if let Some(s) = h.shelves.get(shelf)
+                    && let ShelfKind::Cards(cards) = &s.kind
+                    && let Some(card) = cards.first()
+                {
+                    ui.add_space(2.0);
+                    m3::hero_card(ui, &s.title, card, &mut app.actions);
+                }
+                continue;
+            }
+            Part::Shelf(shelf) => match h.shelves.get(shelf) {
+                Some(s) => (shelf, s),
+                None => continue,
+            },
+        };
         let id = format!("home-{i}-{}", s.title);
         match &s.kind {
             ShelfKind::Cards(cards) => {
                 // The hero card is not shown a second time in its own shelf.
-                let cards = if hero == Some((i, 0)) { &cards[1..] } else { &cards[..] };
+                let cards = if hero == Some(i) { cards.get(1..).unwrap_or_default() } else { &cards[..] };
                 if cards.is_empty() {
                     continue;
                 }
@@ -666,6 +691,12 @@ fn home_material(app: &mut App, ui: &mut Ui, now: f64) {
                 }
             }
         }
+    }
+    if h.shelves.is_empty() {
+        ui.add_space(40.0);
+        ui.label(RichText::new("Nothing here yet").color(theme::text_dim()));
+    } else if home_layout::all_hidden(&parts, &h.shelves, h.continuation.is_some() || h.loading_more.is_some()) {
+        home_all_hidden(ui, &mut app.actions);
     }
     let loading_more = h.loading_more.is_some();
     if let Some(seed) = more_picks
@@ -702,8 +733,15 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
         ui.add_space(40.0);
         ui.label(RichText::new("Nothing here yet").color(theme::text_dim()));
     }
+    // The shelves in the feed's order, or the one Customize Home gave them.
+    let parts = app.home_layout.arrange(super::home_layout::own(h), &h.shelves);
+    if home_layout::all_hidden(&parts, &h.shelves, h.continuation.is_some() || h.loading_more.is_some()) {
+        home_all_hidden(ui, &mut app.actions);
+    }
     let mut more_picks = None;
-    for (i, s) in h.shelves.iter().enumerate() {
+    for part in &parts {
+        let Part::Shelf(i) = *part else { continue };
+        let Some(s) = h.shelves.get(i) else { continue };
         let id = format!("home-{i}-{}", s.title);
         match &s.kind {
             ShelfKind::Cards(cards) => {
@@ -3447,6 +3485,11 @@ pub(super) fn settings_row(app: &mut App, ui: &mut Ui, row: Row) {
                 }
             });
         }
+        Row::CustomizeHome => {
+            if open_row(ui, "Customize Home", "Show, hide and reorder sections") {
+                app.actions.push(Action::Go(Page::CustomizeHome));
+            }
+        }
         Row::BestPart => {
             setting_row(ui, "Best part button", Some("A button at the foot of the cover in Now Playing that skips to the part of the song people replay most on YouTube, or to its chorus. Songs without one don't show it."), |ui| {
                 toggle(ui, &mut app.show_best_part, "Best part button");
@@ -3974,6 +4017,8 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             });
             divider(ui);
         }
+        settings_row(app, ui, Row::CustomizeHome);
+        divider(ui);
         settings_row(app, ui, Row::StatsForNerds);
         divider(ui);
         settings_row(app, ui, Row::QueueHistory);
@@ -4762,40 +4807,6 @@ mod tests {
 
     fn card(target: Target) -> Card {
         Card { title: "A".into(), subtitle: "B".into(), thumbs: vec![], target, round: false, links: vec![] }
-    }
-
-    fn shelf(title: &str, kind: ShelfKind) -> crate::model::Shelf {
-        crate::model::Shelf { title: title.into(), strapline: None, strap_thumb: None, kind }
-    }
-
-    #[test]
-    fn the_hero_is_the_album_or_playlist_that_opens_the_first_shelf_of_cards() {
-        let feed = [
-            shelf("Quick picks", ShelfKind::Songs { tracks: vec![], rows: 4 }),
-            shelf("Trending community playlists", ShelfKind::Cards(vec![card(Target::Playlist("PL1".into())), card(Target::Playlist("PL2".into()))])),
-            shelf("New releases", ShelfKind::Cards(vec![card(Target::Album("AL1".into()))])),
-        ];
-        assert_eq!(hero_pick(&feed), Some((1, 0)));
-    }
-
-    #[test]
-    fn a_shelf_that_opens_with_an_artist_does_not_give_the_hero() {
-        let feed = [
-            shelf("Artists for you", ShelfKind::Cards(vec![card(Target::Artist("UC1".into())), card(Target::Album("AL0".into()))])),
-            shelf("Mixed for you", ShelfKind::Cards(vec![card(Target::Album("AL1".into()))])),
-        ];
-        assert_eq!(hero_pick(&feed), Some((1, 0)));
-    }
-
-    #[test]
-    fn a_feed_with_nothing_to_lead_with_has_no_hero() {
-        assert_eq!(hero_pick(&[]), None);
-        let feed = [
-            shelf("Quick picks", ShelfKind::Songs { tracks: vec![], rows: 4 }),
-            shelf("Artists for you", ShelfKind::Cards(vec![card(Target::Artist("UC1".into()))])),
-            shelf("Empty", ShelfKind::Cards(vec![])),
-        ];
-        assert_eq!(hero_pick(&feed), None);
     }
 
     fn results(tracks: usize, artists: usize, albums: usize, playlists: usize) -> crate::backend::SearchResults {

@@ -14,6 +14,7 @@ mod downloading;
 mod equalizer;
 mod feeds;
 mod glyphs;
+mod home_layout;
 mod integrations;
 mod jam;
 mod karaoke;
@@ -105,6 +106,8 @@ pub enum Page {
     Equalizer,
     /// Listening stats, opened from Settings › Account.
     Stats,
+    /// Home's sections, to show, hide and reorder: opened from Settings › Appearance.
+    CustomizeHome,
 }
 
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
@@ -526,6 +529,8 @@ pub struct App {
     show_nerd_stats: bool,
     /// The queue shows the songs played before the current one above it (Settings › Appearance).
     show_queue_history: bool,
+    /// Customize Home: the listener's order for Home's sections, and the hidden ones.
+    home_layout: crate::home_layout::Layout,
     /// Now Playing offers a button that skips to the song's best part (Settings › Appearance).
     show_best_part: bool,
     best_part: best_part::State,
@@ -969,6 +974,7 @@ impl App {
             audio_info: None,
             show_nerd_stats,
             show_queue_history: get("show_queue_history").is_some_and(|v| v == "1"),
+            home_layout: crate::home_layout::Layout::load(get("home_layout").as_deref()),
             show_best_part: get("show_best_part").is_none_or(|v| v == "1"),
             best_part: Default::default(),
             stream_stats: None,
@@ -1093,6 +1099,7 @@ impl App {
             Ok("transfer") => app.go(Page::Transfer),
             Ok("equalizer") => app.go(Page::Equalizer),
             Ok("stats") => app.go(Page::Stats),
+            Ok("customize-home") => app.go(Page::CustomizeHome),
             Ok("jam") => app.go(Page::Settings),
             Ok(p) if p.starts_with("album:") => app.go(Page::Album(p[6..].to_owned())),
             Ok(p) if p.starts_with("artist:") => app.go(Page::Artist(p[7..].to_owned())),
@@ -1986,6 +1993,7 @@ impl eframe::App for App {
         storage.set_string("quality_mobile", self.quality.mobile.code().to_owned());
         storage.set_string("show_nerd_stats", b(self.show_nerd_stats));
         storage.set_string("show_queue_history", b(self.show_queue_history));
+        storage.set_string("home_layout", self.home_layout.save());
         storage.set_string("show_best_part", b(self.show_best_part));
         storage.set_string("disable_direct_stream", b(self.disable_direct_stream));
         storage.set_string("sponsorblock", b(self.sponsorblock));

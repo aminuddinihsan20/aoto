@@ -140,6 +140,7 @@ pub enum Row {
     AnimatedBackground,
     PulseWithMusic,
     AnimatedArtwork,
+    CustomizeHome,
     BestPart,
     StatsForNerds,
     QueueHistory,
@@ -156,7 +157,7 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Row; 59] = [
+    pub const ALL: [Row; 60] = [
         Row::Account,
         Row::Channel,
         Row::ListenTogether,
@@ -203,6 +204,7 @@ impl Row {
         Row::AnimatedBackground,
         Row::PulseWithMusic,
         Row::AnimatedArtwork,
+        Row::CustomizeHome,
         Row::BestPart,
         Row::StatsForNerds,
         Row::QueueHistory,
@@ -246,6 +248,7 @@ impl Row {
             Row::LyricsSources => (C::Lyrics, "Sources"),
             Row::Look | Row::AppIcon | Row::Navigation | Row::Mode | Row::PureBlack => (C::Appearance, "Theme"),
             Row::AnimatedBackground | Row::PulseWithMusic | Row::AnimatedArtwork => (C::Appearance, "Motion"),
+            Row::CustomizeHome => (C::Appearance, "Home"),
             Row::BestPart | Row::StatsForNerds | Row::QueueHistory => (C::Appearance, "More"),
             Row::SignatureService => (C::Appearance, "Artist pages"),
             Row::ListeningStats => (C::Stats, ""),
@@ -284,7 +287,7 @@ fn summary(app: &App, category: Category) -> String {
         Category::Sound => "Equalizer, spatial audio, Hi-Res".to_owned(),
         Category::Downloads => "Where downloads are saved".to_owned(),
         Category::Lyrics => "Romanization, translation, text size".to_owned(),
-        Category::Appearance => "Theme, motion".to_owned(),
+        Category::Appearance => "Theme, motion, Home".to_owned(),
         Category::Stats => "Your time, top songs and artists".to_owned(),
         Category::Connections => "Last.fm, ListenBrainz".to_owned(),
         Category::Transfer => "Playlists and liked songs".to_owned(),
@@ -438,7 +441,7 @@ mod tests {
         assert_eq!(rows(C::Sound), [Row::Equalizer, Row::SpatialAudio, Row::SpatialStrength, Row::Normalize, Row::QualityWifi, Row::QualityMobile, Row::HiRes, Row::Lossless, Row::PreferAtmos, Row::DisableDirect, Row::PlaySongs]);
         assert_eq!(rows(C::Downloads), [Row::LosslessDownloads, Row::LyricsInFiles, Row::SyncPlaylists, Row::DownloadFolder]);
         assert_eq!(rows(C::Lyrics), [Row::Romanization, Row::Translation, Row::TranslateInto, Row::TranslateOtherwise, Row::TextSize, Row::TimingOffset, Row::WordTrim, Row::LineTrim, Row::LyricsSources]);
-        assert_eq!(rows(C::Appearance), [Row::Look, Row::AppIcon, Row::Navigation, Row::Mode, Row::PureBlack, Row::AnimatedBackground, Row::PulseWithMusic, Row::AnimatedArtwork, Row::BestPart, Row::StatsForNerds, Row::QueueHistory, Row::SignatureService]);
+        assert_eq!(rows(C::Appearance), [Row::Look, Row::AppIcon, Row::Navigation, Row::Mode, Row::PureBlack, Row::AnimatedBackground, Row::PulseWithMusic, Row::AnimatedArtwork, Row::CustomizeHome, Row::BestPart, Row::StatsForNerds, Row::QueueHistory, Row::SignatureService]);
         assert_eq!(rows(C::Stats), [Row::ListeningStats]);
         assert_eq!(rows(C::Connections), [Row::LastFm, Row::ListenBrainz]);
         assert_eq!(rows(C::Transfer), [Row::TransferFromSpotify, Row::SpotifyAccount]);
@@ -479,7 +482,7 @@ mod tests {
             "the speed and its pitch switch are a card of their own, and so is what a connecting device does"
         );
         assert_eq!(groups(Category::Downloads).len(), 1, "a page of one group");
-        assert_eq!(groups(Category::Appearance).iter().map(|g| g.0).collect::<Vec<_>>(), ["Theme", "Motion", "More", "Artist pages"]);
+        assert_eq!(groups(Category::Appearance).iter().map(|g| g.0).collect::<Vec<_>>(), ["Theme", "Motion", "Home", "More", "Artist pages"]);
         for category in Category::ALL {
             let grouped: Vec<Row> = groups(category).into_iter().flat_map(|g| g.1).collect();
             assert_eq!(grouped, category.rows().collect::<Vec<_>>(), "{category:?}: grouping loses or moves nothing");
