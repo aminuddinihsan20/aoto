@@ -646,7 +646,7 @@ pub(super) fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, cen
     if let Some(lyrics) = app.lyric_prefs.choose(&id, &set).and_then(|p| set.get(p)) {
         let panel = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - 4.0));
         if lyrics.sync == Sync::None {
-            plain_lyrics(app, ui, panel, lyrics);
+            plain_lyrics(app, ui, panel, &id, lyrics);
         } else {
             synced(app, ui, panel, &id, lyrics, now, centered);
         }
@@ -831,7 +831,32 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     }
 }
 
-fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics) {
+/// What goes under an unsynced line: its romanization and its translation, when they are
+/// switched on and there is one (the same picks as for synced lyrics).
+fn under_plain_lines(
+    show_roman: bool,
+    show_trans: bool,
+    target: &str,
+    extras: Option<&(String, String, String, crate::translate::Extras)>,
+    id: &str,
+    lyrics: &Lyrics,
+) -> Vec<(Option<String>, Option<String>)> {
+    let (roman, trans) = decorations(show_roman, show_trans, target, extras, id, lyrics);
+    roman
+        .into_iter()
+        .zip(trans)
+        .map(|(r, t)| {
+            let r = r.map(|r| match r {
+                karaoke::Roman::Text(text) | karaoke::Roman::Timed(_, text) => text.to_owned(),
+            });
+            (r, t.map(str::to_owned))
+        })
+        .collect()
+}
+
+fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics) {
+    // Unsynced lyrics are translated and romanized like any others: only the timing is missing.
+    let under = under_plain_lines(app.show_roman, app.show_trans, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     egui::ScrollArea::vertical().id_salt("plain-lyrics").auto_shrink(false).show(&mut child, |ui| {
         ui.label(egui::RichText::new("These lyrics aren't synced").font(theme::regular(13.0)).color(theme::text_faint()));
@@ -840,7 +865,7 @@ fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics) {
         let material = super::m3::on();
         // Material's lines are as large as the synced ones at rest.
         let size = if material { 24.0 } else { (32.0 * style.size.clamp(0.6, 1.6)).min(rect.width() / 12.5).max(18.0) };
-        for l in &lyrics.lines {
+        for (i, l) in lyrics.lines.iter().enumerate() {
             let font = theme::lyric_font_for(&style.font, style.weight, size, &l.text);
             let color = if material { crate::material::scheme().on_surface.gamma_multiply(0.85) } else { theme::with_alpha(Color32::WHITE, 0.85) };
             if crate::bidi::has_rtl(&l.text) {
@@ -853,7 +878,15 @@ fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics) {
             } else {
                 ui.label(egui::RichText::new(&l.text).font(font).color(color));
             }
-            ui.add_space(size * 0.25);
+            // Under the line, smaller and quieter: how it is read, then what it means.
+            let (roman, trans) = under.get(i).cloned().unwrap_or_default();
+            let has_under = roman.is_some() || trans.is_some();
+            for (text, fade) in [(roman, 0.62), (trans, 0.72)] {
+                let Some(text) = text else { continue };
+                let font = theme::lyric_font_for(&style.font, style.weight, size * 0.62, &text);
+                ui.label(egui::RichText::new(text).font(font).color(color.gamma_multiply(fade)));
+            }
+            ui.add_space(size * if has_under { 0.6 } else { 0.25 });
         }
         ui.add_space(80.0);
     });
@@ -1482,4 +1515,51 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 fn lang_name(code: &str) -> &str {
     super::lyric_prefs::LANGUAGES.iter().find(|(c, _)| *c == code).map_or(code, |(_, n)| n)
+}
+
+#[cfg(test)]
+mod plain_lyrics_tests {
+    use super::*;
+    use crate::lyrics::{Provider, parse_plain};
+    use crate::translate::Extras;
+
+    fn plain(text: &str) -> Lyrics {
+        Lyrics::new(Provider::UnisonPlain, parse_plain(text), None, vec![]).unwrap()
+    }
+
+    fn extras(lyrics: &Lyrics, target: &str, roman: Vec<Option<&str>>, trans: Vec<Option<&str>>) -> (String, String, String, Extras) {
+        let own = |v: Vec<Option<&str>>| v.into_iter().map(|s| s.map(str::to_owned)).collect();
+        ("song".to_owned(), lyrics.provider.key().to_owned(), target.to_owned(), Extras { roman: own(roman), trans: own(trans), complete: true })
+    }
+
+    #[test]
+    fn unsynced_lyrics_get_their_translation_and_romanization_too() {
+        let lyrics = plain("Aku menunggu\n\u{6bce}\u{6669}\nJangan pergi");
+        assert_eq!(lyrics.sync, Sync::None);
+        let e = extras(&lyrics, "en", vec![None, Some("maiban"), None], vec![Some("I wait"), Some("Every night"), Some("Don't go")]);
+        let under = under_plain_lines(true, true, "en", Some(&e), "song", &lyrics);
+        assert_eq!(under[0], (None, Some("I wait".to_owned())));
+        assert_eq!(under[1], (Some("maiban".to_owned()), Some("Every night".to_owned())));
+        assert_eq!(under[2], (None, Some("Don't go".to_owned())));
+    }
+
+    #[test]
+    fn switched_off_or_for_another_song_or_language_nothing_goes_under() {
+        let lyrics = plain("Aku menunggu\nJangan pergi");
+        let e = extras(&lyrics, "en", vec![None, None], vec![Some("I wait"), Some("Don't go")]);
+        let none = vec![(None, None); 2];
+        assert_eq!(under_plain_lines(true, false, "en", Some(&e), "song", &lyrics), none, "translation off");
+        assert_eq!(under_plain_lines(true, true, "en", Some(&e), "another song", &lyrics), none);
+        assert_eq!(under_plain_lines(true, true, "id", Some(&e), "song", &lyrics), none, "asked for another language");
+        assert_eq!(under_plain_lines(true, true, "en", None, "song", &lyrics), none, "not answered yet");
+    }
+
+    #[test]
+    fn a_translation_that_only_repeats_the_line_is_left_out() {
+        let lyrics = plain("Yeah yeah\nJangan pergi");
+        let e = extras(&lyrics, "en", vec![None, None], vec![Some("yeah yeah"), Some("Don't go")]);
+        let under = under_plain_lines(true, true, "en", Some(&e), "song", &lyrics);
+        assert_eq!(under[0], (None, None));
+        assert_eq!(under[1].1.as_deref(), Some("Don't go"));
+    }
 }
