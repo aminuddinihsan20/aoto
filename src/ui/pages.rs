@@ -3227,9 +3227,10 @@ pub(super) fn settings_row(app: &mut App, ui: &mut Ui, row: Row) {
         Row::TranslateOtherwise => {
             use super::lyric_prefs::{LANGUAGES, OTHER_AUTO, OTHER_OFF};
             let name = |code: &str| LANGUAGES.iter().find(|(c, _)| *c == code).map_or(code.to_owned(), |(_, n)| (*n).to_owned());
+            // Short: the button is as wide as the one above it.
             let auto = match super::lyric_prefs::other_language(&app.lyric_prefs.target, OTHER_AUTO) {
-                Some(code) => format!("Automatic ({})", name(code)),
-                None => "Automatic (left as it is)".to_owned(),
+                Some(code) => format!("Auto: {}", name(code)),
+                None => "Auto: none".to_owned(),
             };
             let label = |code: &str| match code {
                 OTHER_AUTO => auto.clone(),
