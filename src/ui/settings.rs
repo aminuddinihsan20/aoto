@@ -125,6 +125,7 @@ pub enum Row {
     Romanization,
     Translation,
     TranslateInto,
+    TranslateOtherwise,
     TextSize,
     TimingOffset,
     WordTrim,
@@ -151,7 +152,7 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Row; 54] = [
+    pub const ALL: [Row; 55] = [
         Row::Account,
         Row::Channel,
         Row::ListenTogether,
@@ -183,6 +184,7 @@ impl Row {
         Row::Romanization,
         Row::Translation,
         Row::TranslateInto,
+        Row::TranslateOtherwise,
         Row::TextSize,
         Row::TimingOffset,
         Row::WordTrim,
@@ -228,7 +230,7 @@ impl Row {
             Row::Equalizer | Row::SpatialAudio | Row::SpatialStrength | Row::Normalize | Row::LogVolume => (C::Sound, "Sound"),
             Row::QualityWifi | Row::QualityMobile | Row::HiRes | Row::Lossless | Row::PreferAtmos | Row::DisableDirect | Row::PlaySongs => (C::Sound, "Quality"),
             Row::LosslessDownloads | Row::LyricsInFiles | Row::SyncPlaylists | Row::DownloadFolder => (C::Downloads, ""),
-            Row::Romanization | Row::Translation | Row::TranslateInto | Row::TextSize => (C::Lyrics, "Text"),
+            Row::Romanization | Row::Translation | Row::TranslateInto | Row::TranslateOtherwise | Row::TextSize => (C::Lyrics, "Text"),
             Row::TimingOffset | Row::WordTrim | Row::LineTrim => (C::Lyrics, "Timing"),
             Row::LyricsSources => (C::Lyrics, "Sources"),
             Row::Look | Row::AppIcon | Row::Navigation | Row::Mode | Row::PureBlack => (C::Appearance, "Theme"),
@@ -424,7 +426,7 @@ mod tests {
         assert_eq!(rows(C::Playback), [Row::PlaybackSpeed, Row::KeepPitch, Row::Autoplay, Row::Gapless, Row::Automix, Row::Crossfade, Row::CrossfadeLength, Row::SkipNonMusic]);
         assert_eq!(rows(C::Sound), [Row::Equalizer, Row::SpatialAudio, Row::SpatialStrength, Row::Normalize, Row::QualityWifi, Row::QualityMobile, Row::HiRes, Row::Lossless, Row::PreferAtmos, Row::DisableDirect, Row::PlaySongs]);
         assert_eq!(rows(C::Downloads), [Row::LosslessDownloads, Row::LyricsInFiles, Row::SyncPlaylists, Row::DownloadFolder]);
-        assert_eq!(rows(C::Lyrics), [Row::Romanization, Row::Translation, Row::TranslateInto, Row::TextSize, Row::TimingOffset, Row::WordTrim, Row::LineTrim, Row::LyricsSources]);
+        assert_eq!(rows(C::Lyrics), [Row::Romanization, Row::Translation, Row::TranslateInto, Row::TranslateOtherwise, Row::TextSize, Row::TimingOffset, Row::WordTrim, Row::LineTrim, Row::LyricsSources]);
         assert_eq!(rows(C::Appearance), [Row::Look, Row::AppIcon, Row::Navigation, Row::Mode, Row::PureBlack, Row::AnimatedBackground, Row::PulseWithMusic, Row::AnimatedArtwork, Row::StatsForNerds, Row::SignatureService]);
         assert_eq!(rows(C::Stats), [Row::ListeningStats]);
         assert_eq!(rows(C::Connections), [Row::LastFm]);

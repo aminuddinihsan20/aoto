@@ -58,7 +58,8 @@ impl App {
         let Some(l) = self.lyric_choice() else { return };
         let Some((id, _)) = &self.lyrics else { return };
         let target = self.lyric_prefs.target.clone();
-        let want = (id.clone(), l.provider.key().to_owned(), target.clone());
+        let other = self.lyric_prefs.other_language().map(str::to_owned);
+        let want = (id.clone(), l.provider.key().to_owned(), self.lyric_prefs.extras_key());
         // Asked already: once more only when the answer was incomplete and its wait is
         // over (the next wait is set when that answer comes).
         let retry = match (self.extras_asked.as_ref() == Some(&want), self.extras_retry) {
@@ -78,6 +79,7 @@ impl App {
             lines: l.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
             lang: l.language.clone(),
             target,
+            other,
         });
         self.extras_asked = Some(want);
         self.extras_retry = retry;

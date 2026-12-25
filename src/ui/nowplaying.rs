@@ -685,15 +685,18 @@ fn panel_note(ui: &mut Ui, rect: Rect, title: &str, note: Option<&str>, busy: bo
 
 /// Romanization and translation for each line, the way the extension picks them: what
 /// the lyrics ship (Apple-style TTML) first, then Unison/Google.
+/// `key`: the name the answer for the listener's two languages goes by (`Prefs::extras_key`);
+/// `target` the first of them, for a translation the lyrics ship themselves.
 fn decorations<'a>(
     show_roman: bool,
     show_trans: bool,
     target: &'a str,
+    key: &str,
     extras: Option<&'a (String, String, String, crate::translate::Extras)>,
     id: &str,
     lyrics: &'a Lyrics,
 ) -> (Vec<Option<karaoke::Roman<'a>>>, Vec<Option<&'a str>>) {
-    let extras = extras.filter(|(v, s, t, _)| v == id && s == lyrics.provider.key() && t == target).map(|(_, _, _, e)| e);
+    let extras = extras.filter(|(v, s, t, _)| v == id && s == lyrics.provider.key() && t == key).map(|(_, _, _, e)| e);
     let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
     // A blank romanization would draw an empty pill box with nothing inside it.
     let worth = |r: &str, l: &crate::lyrics::Line| !r.trim().is_empty() && !same(r, &l.text);
@@ -740,7 +743,8 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     };
     let pos = app.lyric_clock.tick(pos, playing, now);
     let t = pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word);
-    let (roman, trans) = decorations(app.show_roman, app.show_trans, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
+    let extras_key = app.lyric_prefs.extras_key();
+    let (roman, trans) = decorations(app.show_roman, app.show_trans, &app.lyric_prefs.target, &extras_key, app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -837,11 +841,12 @@ fn under_plain_lines(
     show_roman: bool,
     show_trans: bool,
     target: &str,
+    key: &str,
     extras: Option<&(String, String, String, crate::translate::Extras)>,
     id: &str,
     lyrics: &Lyrics,
 ) -> Vec<(Option<String>, Option<String>)> {
-    let (roman, trans) = decorations(show_roman, show_trans, target, extras, id, lyrics);
+    let (roman, trans) = decorations(show_roman, show_trans, target, key, extras, id, lyrics);
     roman
         .into_iter()
         .zip(trans)
@@ -856,7 +861,7 @@ fn under_plain_lines(
 
 fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics) {
     // Unsynced lyrics are translated and romanized like any others: only the timing is missing.
-    let under = under_plain_lines(app.show_roman, app.show_trans, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
+    let under = under_plain_lines(app.show_roman, app.show_trans, &app.lyric_prefs.target, &app.lyric_prefs.extras_key(), app.lyrics_extras.as_ref(), id, lyrics);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     egui::ScrollArea::vertical().id_salt("plain-lyrics").auto_shrink(false).show(&mut child, |ui| {
         ui.label(egui::RichText::new("These lyrics aren't synced").font(theme::regular(13.0)).color(theme::text_faint()));
@@ -1537,7 +1542,7 @@ mod plain_lyrics_tests {
         let lyrics = plain("Aku menunggu\n\u{6bce}\u{6669}\nJangan pergi");
         assert_eq!(lyrics.sync, Sync::None);
         let e = extras(&lyrics, "en", vec![None, Some("maiban"), None], vec![Some("I wait"), Some("Every night"), Some("Don't go")]);
-        let under = under_plain_lines(true, true, "en", Some(&e), "song", &lyrics);
+        let under = under_plain_lines(true, true, "en", "en", Some(&e), "song", &lyrics);
         assert_eq!(under[0], (None, Some("I wait".to_owned())));
         assert_eq!(under[1], (Some("maiban".to_owned()), Some("Every night".to_owned())));
         assert_eq!(under[2], (None, Some("Don't go".to_owned())));
@@ -1548,17 +1553,28 @@ mod plain_lyrics_tests {
         let lyrics = plain("Aku menunggu\nJangan pergi");
         let e = extras(&lyrics, "en", vec![None, None], vec![Some("I wait"), Some("Don't go")]);
         let none = vec![(None, None); 2];
-        assert_eq!(under_plain_lines(true, false, "en", Some(&e), "song", &lyrics), none, "translation off");
-        assert_eq!(under_plain_lines(true, true, "en", Some(&e), "another song", &lyrics), none);
-        assert_eq!(under_plain_lines(true, true, "id", Some(&e), "song", &lyrics), none, "asked for another language");
-        assert_eq!(under_plain_lines(true, true, "en", None, "song", &lyrics), none, "not answered yet");
+        assert_eq!(under_plain_lines(true, false, "en", "en", Some(&e), "song", &lyrics), none, "translation off");
+        assert_eq!(under_plain_lines(true, true, "en", "en", Some(&e), "another song", &lyrics), none);
+        assert_eq!(under_plain_lines(true, true, "id", "id", Some(&e), "song", &lyrics), none, "asked for another language");
+        assert_eq!(under_plain_lines(true, true, "en", "en", None, "song", &lyrics), none, "not answered yet");
+    }
+
+    #[test]
+    fn with_two_languages_the_answer_for_both_is_the_one_shown() {
+        // Into Indonesian, else English: an Indonesian song comes back in English.
+        let lyrics = plain("Aku menunggu\nJangan pergi");
+        let e = extras(&lyrics, "id+en", vec![None, None], vec![Some("I wait"), Some("Don't go")]);
+        let under = under_plain_lines(true, true, "id", "id+en", Some(&e), "song", &lyrics);
+        assert_eq!(under[0].1.as_deref(), Some("I wait"));
+        // An answer from before the second language was set is not this one.
+        assert_eq!(under_plain_lines(true, true, "id", "id", Some(&e), "song", &lyrics), vec![(None, None); 2]);
     }
 
     #[test]
     fn a_translation_that_only_repeats_the_line_is_left_out() {
         let lyrics = plain("Yeah yeah\nJangan pergi");
         let e = extras(&lyrics, "en", vec![None, None], vec![Some("yeah yeah"), Some("Don't go")]);
-        let under = under_plain_lines(true, true, "en", Some(&e), "song", &lyrics);
+        let under = under_plain_lines(true, true, "en", "en", Some(&e), "song", &lyrics);
         assert_eq!(under[0], (None, None));
         assert_eq!(under[1].1.as_deref(), Some("Don't go"));
     }

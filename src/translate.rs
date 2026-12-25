@@ -43,6 +43,15 @@ impl Extras {
     }
 }
 
+/// What an answer is for, in one word: the language asked for, and the one to use
+/// instead when the lyrics are already in it. The app tells answers apart by this.
+pub fn key(target: &str, other: Option<&str>) -> String {
+    match other.filter(|o| !o.is_empty() && !same_lang(o, target)) {
+        Some(o) => format!("{target}+{o}"),
+        None => target.to_owned(),
+    }
+}
+
 /// The waits before asking again for a translation that came back incomplete (seconds):
 /// the services' limits pass in about this long. After the last, the song stays as it is.
 pub const RETRY_AFTER: [f64; 3] = [12.0, 40.0, 120.0];
@@ -64,9 +73,16 @@ impl Client {
     }
 
     /// Romanization (non-Latin lines only) and translation into `target` for `lines`.
-    /// `cache_key` names the song and source; `lang` is the language the lyrics say they're in.
-    pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str) -> Option<Extras> {
-        let file = self.dir.join(format!("{}.json", safe_name(&format!("{cache_key}_{target}"))));
+    /// `cache_key` names the song and source; `lang` is the language the lyrics say they're
+    /// in. `other`: the language to translate into instead when the lyrics are already in
+    /// `target` (a listener who reads two languages gets the one the song isn't in).
+    pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str, other: Option<&str>) -> Option<Extras> {
+        let other = other.filter(|o| !o.is_empty() && !same_lang(o, target));
+        let name = match other {
+            Some(o) => format!("{cache_key}_{target}_{o}"),
+            None => format!("{cache_key}_{target}"),
+        };
+        let file = self.dir.join(format!("{}.json", safe_name(&name)));
         if let Some(e) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Extras>(&b).ok())
             && e.roman.len() == lines.len()
         {
@@ -82,14 +98,39 @@ impl Client {
         if uniq.is_empty() {
             return None;
         }
+        let mut pass = self.into(&uniq, lang, target).await;
+        if let Some(other) = other
+            && already_in(target, lang, pass.detected.as_deref(), &pass.trans, pass.complete)
+        {
+            log::info!("lyrics: already in {target} (said {lang:?}, heard {:?}); translating into {other}", pass.detected);
+            let second = self.into(&uniq, lang.or(pass.detected.as_deref()), other).await;
+            // How a line is read doesn't depend on what it is translated into.
+            pass.roman = pass.roman.into_iter().zip(second.roman).map(|(a, b)| a.or(b)).collect();
+            pass.trans = second.trans;
+            pass.complete &= second.complete;
+        }
+
+        let pick = |table: &[Option<String>], l: &str| uniq.iter().position(|u| *u == l.trim()).and_then(|i| table[i].clone());
+        let e = Extras { roman: lines.iter().map(|l| pick(&pass.roman, l)).collect(), trans: lines.iter().map(|l| pick(&pass.trans, l)).collect(), complete: pass.complete };
+        if e.complete {
+            let _ = std::fs::create_dir_all(&self.dir);
+            let _ = std::fs::write(&file, serde_json::to_vec(&e).unwrap_or_default());
+        }
+        Some(e)
+    }
+
+    /// `uniq` romanized, and translated into `target`: Unison first, Google for the rest.
+    async fn into(&self, uniq: &[&str], lang: Option<&str>, target: &str) -> Pass {
         let mut roman: Vec<Option<String>> = vec![None; uniq.len()];
         let mut trans: Vec<Option<String>> = vec![None; uniq.len()];
         let mut complete = true;
+        let mut detected = None;
         // Unison refusing matters only when Google isn't asked for the rest (see below).
         let mut unison_failed = false;
 
-        match self.unison(&uniq, lang, target).await {
-            Ok(rows) => {
+        match self.unison(uniq, lang, target).await {
+            Ok((rows, heard)) => {
+                detected = heard;
                 for (i, (t, r)) in rows.into_iter().enumerate() {
                     if let Some(t) = t.filter(|t| !t.eq_ignore_ascii_case(uniq[i])) {
                         trans[i] = Some(t);
@@ -123,7 +164,8 @@ impl Client {
             }
         }
         let need_trans: Vec<usize> = (0..uniq.len()).filter(|&i| trans[i].is_none()).collect();
-        if !need_trans.is_empty() && lang.is_none_or(|l| !same_lang(l, target) || need_trans.iter().any(|&i| non_latin(uniq[i]))) {
+        let known = lang.or(detected.as_deref());
+        if !need_trans.is_empty() && known.is_none_or(|l| !same_lang(l, target) || need_trans.iter().any(|&i| non_latin(uniq[i]))) {
             // Non-Latin lines first, like the extension, so one language leads detection.
             let mut order = need_trans.clone();
             order.sort_by_key(|&i| !non_latin(uniq[i]));
@@ -143,18 +185,11 @@ impl Client {
             // Nobody was asked after all: not an answer to keep.
             complete = false;
         }
-
-        let pick = |table: &[Option<String>], l: &str| uniq.iter().position(|u| *u == l.trim()).and_then(|i| table[i].clone());
-        let e = Extras { roman: lines.iter().map(|l| pick(&roman, l)).collect(), trans: lines.iter().map(|l| pick(&trans, l)).collect(), complete };
-        if complete {
-            let _ = std::fs::create_dir_all(&self.dir);
-            let _ = std::fs::write(&file, serde_json::to_vec(&e).unwrap_or_default());
-        }
-        Some(e)
+        Pass { roman, trans, complete, detected }
     }
 
     /// Unison answers translation and romanization for every line in one request.
-    async fn unison(&self, lines: &[&str], lang: Option<&str>, target: &str) -> anyhow::Result<Vec<(Option<String>, Option<String>)>> {
+    async fn unison(&self, lines: &[&str], lang: Option<&str>, target: &str) -> anyhow::Result<(Vec<(Option<String>, Option<String>)>, Option<String>)> {
         let mut body = serde_json::json!({ "lines": lines, "to": target });
         if let Some(l) = lang {
             body["from"] = l.into();
@@ -162,14 +197,17 @@ impl Client {
         let v: Value = self.http.post(UNISON_TRANSLATE).json(&body).timeout(Duration::from_secs(15)).send().await?.error_for_status()?.json().await?;
         let rows = v["lines"].as_array().ok_or_else(|| anyhow::anyhow!("{}", v["error"].as_str().unwrap_or("no lines")))?;
         anyhow::ensure!(rows.len() == lines.len(), "unison answered {} lines for {}", rows.len(), lines.len());
-        Ok(rows
+        let rows = rows
             .iter()
             .map(|r| {
                 let t = r["translation"].as_str().filter(|_| r["needsTranslation"].as_bool().unwrap_or(true)).map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
                 let ro = r["romanization"].as_str().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
                 (t, ro)
             })
-            .collect())
+            .collect();
+        // The language it heard the lines to be in ("und" and the like are no answer).
+        let heard = v["detectedLang"].as_str().map(str::to_owned).filter(|l| l.len() >= 2 && l != "und" && l != "auto");
+        Ok((rows, heard))
     }
 
     async fn call(&self, query: &[(&str, &str)], text: &str) -> anyhow::Result<Value> {
@@ -234,9 +272,35 @@ fn safe_name(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' }).collect()
 }
 
+/// The same language, as far as translating goes. Indonesian and Malay count as one:
+/// the services take the one for the other all the time (measured: plain Indonesian
+/// lines came back "ms"), and who reads one reads the other.
 fn same_lang(a: &str, b: &str) -> bool {
-    let base = |s: &str| s.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase();
+    let base = |s: &str| match s.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase().as_str() {
+        "ms" | "in" => "id".to_owned(),
+        other => other.to_owned(),
+    };
     base(a) == base(b)
+}
+
+/// What one pass over the lines brought: how each is read, what each means in the
+/// language asked for, whether every service answered, and the language Unison heard.
+struct Pass {
+    roman: Vec<Option<String>>,
+    trans: Vec<Option<String>>,
+    complete: bool,
+    detected: Option<String>,
+}
+
+/// Are the lyrics in `target` already, so that translating into it brought nothing?
+/// What the lyrics say they are in settles it, then what Unison heard them to be; with
+/// neither, a complete answer that changed hardly any line says so.
+fn already_in(target: &str, said: Option<&str>, heard: Option<&str>, trans: &[Option<String>], complete: bool) -> bool {
+    if let Some(lang) = said.or(heard) {
+        return same_lang(lang, target);
+    }
+    let changed = trans.iter().flatten().count();
+    complete && !trans.is_empty() && changed * 4 < trans.len()
 }
 
 /// Languages Google romanizes (`ROMANIZATION_LANGUAGES`).
@@ -310,6 +374,38 @@ mod tests {
     }
 
     #[test]
+    fn lyrics_already_in_the_language_asked_for_are_told() {
+        let some = |n: usize, of: usize| -> Vec<Option<String>> { (0..of).map(|i| (i < n).then(|| "x".to_owned())).collect() };
+        // What the lyrics say they are in settles it.
+        assert!(already_in("id", Some("id"), None, &some(0, 10), true));
+        assert!(!already_in("id", Some("en"), Some("id"), &some(0, 10), true), "said English: believed over what was heard");
+        // Else what the service heard; Indonesian is often heard as Malay.
+        assert!(already_in("id", None, Some("ms"), &some(9, 10), true));
+        assert!(already_in("en", None, Some("en-US"), &some(0, 10), true));
+        assert!(!already_in("en", None, Some("ja"), &some(0, 10), true));
+        // With neither: a complete answer that changed hardly any line.
+        assert!(already_in("en", None, None, &some(1, 10), true));
+        assert!(!already_in("en", None, None, &some(8, 10), true));
+        assert!(!already_in("en", None, None, &some(0, 10), false), "nothing came because a service refused: not known");
+        assert!(!already_in("en", None, None, &[], true));
+    }
+
+    #[test]
+    fn indonesian_and_malay_count_as_one_language_and_regions_do_not_matter() {
+        assert!(same_lang("id", "ms") && same_lang("in", "id") && same_lang("ms-MY", "id-ID"));
+        assert!(same_lang("en", "en-GB") && same_lang("zh_TW", "zh"));
+        assert!(!same_lang("id", "en") && !same_lang("ja", "ko"));
+    }
+
+    #[test]
+    fn an_answer_is_named_by_both_languages_it_may_be_in() {
+        assert_eq!(key("id", Some("en")), "id+en");
+        assert_eq!(key("en", None), "en");
+        assert_eq!(key("en", Some("")), "en");
+        assert_eq!(key("id", Some("ms")), "id", "the same language is no other language");
+    }
+
+    #[test]
     fn asking_again_waits_longer_each_time() {
         assert!(RETRY_AFTER.windows(2).all(|w| w[0] < w[1]));
         assert!(RETRY_AFTER[0] >= 10.0, "not at once: a limit that was just hit is still on");
@@ -338,7 +434,7 @@ mod tests {
         ];
         for (name, lang, target, lines) in cases {
             match client.unison(lines, lang, target).await {
-                Ok(rows) => println!("{name}: unison {:?}", rows.iter().map(|(t, _)| t.clone().unwrap_or_else(|| "-".into())).collect::<Vec<_>>()),
+                Ok((rows, heard)) => println!("{name}: unison heard {heard:?} {:?}", rows.iter().map(|(t, _)| t.clone().unwrap_or_else(|| "-".into())).collect::<Vec<_>>()),
                 Err(e) => println!("{name}: unison FAILED: {e:#}"),
             }
             match client.translate(lines, target).await {
@@ -346,8 +442,17 @@ mod tests {
                 Err(e) => println!("{name}: google FAILED: {e:#}"),
             }
             let owned: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
-            let all = client.extras(&format!("case_{}", name.len()), &owned, lang, target).await;
+            let all = client.extras(&format!("case_{name}"), &owned, lang, target, None).await;
             println!("{name}: shown {:?}", all.map(|e| e.trans.iter().map(|t| t.clone().unwrap_or_else(|| "-".into())).collect::<Vec<_>>()));
+        }
+        // A listener who reads Indonesian and English: each song in the language it isn't in.
+        for (name, lang, lines) in [
+            ("two-way, an Indonesian song", None, ["Aku menunggu bintang di langit malam", "Jangan pergi dariku"]),
+            ("two-way, an English song", Some("en"), ["I wait for the stars in the night sky", "Do not leave me"]),
+        ] {
+            let owned: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
+            let all = client.extras(&format!("case_{name}"), &owned, lang, "id", Some("en")).await;
+            println!("{name} (into id, else en): {:?}", all.map(|e| (e.complete, e.trans)));
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

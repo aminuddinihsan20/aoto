@@ -10,6 +10,9 @@ use crate::lyrics::{Line, Lyrics, LyricsSet, Provider};
 pub struct Prefs {
     pub order: Vec<(Provider, bool)>,
     pub target: String,
+    /// What a song already in `target` is translated into: a language's code, `OTHER_AUTO`
+    /// (English, unless `target` is English) or `OTHER_OFF` (such a song is left as it is).
+    pub other: String,
     pub global_offset: f32,
     pub word_trim: f32,
     pub line_trim: f32,
@@ -79,6 +82,7 @@ impl Prefs {
         Self {
             order,
             target: get("lyric_lang").filter(|l| !l.is_empty()).unwrap_or_else(|| "en".into()),
+            other: get("lyric_lang_other").unwrap_or_else(|| OTHER_AUTO.into()),
             global_offset: num("lyric_offset"),
             word_trim: num("lyric_trim_word"),
             line_trim: num("lyric_trim_line"),
@@ -95,6 +99,7 @@ impl Prefs {
         let order: Vec<String> = self.order.iter().map(|(p, on)| if *on { p.key().to_owned() } else { format!("d_{}", p.key()) }).collect();
         storage.set_string("lyric_providers", order.join(","));
         storage.set_string("lyric_lang", self.target.clone());
+        storage.set_string("lyric_lang_other", self.other.clone());
         storage.set_string("lyric_offset", format!("{:.1}", self.global_offset));
         storage.set_string("lyric_trim_word", format!("{:.1}", self.word_trim));
         storage.set_string("lyric_trim_line", format!("{:.1}", self.line_trim));
@@ -152,6 +157,36 @@ pub fn usable(l: &Lyrics) -> bool {
     l.lines.iter().any(|x| !x.instrumental && !x.text.trim().is_empty())
 }
 
+/// `Prefs::other` when the app picks: English, for a listener whose language is another.
+pub const OTHER_AUTO: &str = "auto";
+/// `Prefs::other` when a song already in the listener's language is left untranslated.
+pub const OTHER_OFF: &str = "off";
+
+/// The language a song already in `target` is translated into, from the setting `other`.
+/// `None`: it is left as it is (the setting says so, or names `target` itself, or the
+/// listener reads English and nothing else was chosen).
+pub fn other_language<'a>(target: &str, other: &'a str) -> Option<&'a str> {
+    let base = |s: &str| s.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase();
+    let code = match other {
+        OTHER_OFF | "" => return None,
+        OTHER_AUTO => "en",
+        code => code,
+    };
+    (base(code) != base(target)).then_some(code)
+}
+
+impl Prefs {
+    /// See [`other_language`].
+    pub fn other_language(&self) -> Option<&str> {
+        other_language(&self.target, &self.other)
+    }
+
+    /// The name the translation answer for these settings goes by (`translate::key`).
+    pub fn extras_key(&self) -> String {
+        crate::translate::key(&self.target, self.other_language())
+    }
+}
+
 /// `findBestLanguageMatch`: a translation shipped with the lyrics in the listener's language.
 pub fn shipped_translation<'a>(l: &'a Line, target: &str) -> Option<&'a str> {
     let base = |s: &str| s.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase();
@@ -195,6 +230,21 @@ impl Clock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_song_already_in_the_listeners_language_goes_into_their_other_one() {
+        // Left to the app: English, for a listener whose language is another.
+        assert_eq!(other_language("id", OTHER_AUTO), Some("en"));
+        assert_eq!(other_language("ja", OTHER_AUTO), Some("en"));
+        // A listener who reads English has no other language until they name one.
+        assert_eq!(other_language("en", OTHER_AUTO), None);
+        assert_eq!(other_language("en-GB", OTHER_AUTO), None);
+        assert_eq!(other_language("en", "id"), Some("id"));
+        // Switched off, or the same language named twice: such a song is left as it is.
+        assert_eq!(other_language("id", OTHER_OFF), None);
+        assert_eq!(other_language("id", ""), None);
+        assert_eq!(other_language("id", "id"), None);
+    }
 
     #[test]
     fn stored_order_merges_new_sources_and_keeps_disabled() {

@@ -3222,6 +3222,45 @@ pub(super) fn settings_row(app: &mut App, ui: &mut Ui, row: Row) {
                 });
             });
         }
+        // A listener who reads two languages: a song already in the first is translated
+        // into the second, so every song comes with the one it isn't in.
+        Row::TranslateOtherwise => {
+            use super::lyric_prefs::{LANGUAGES, OTHER_AUTO, OTHER_OFF};
+            let name = |code: &str| LANGUAGES.iter().find(|(c, _)| *c == code).map_or(code.to_owned(), |(_, n)| (*n).to_owned());
+            let auto = match super::lyric_prefs::other_language(&app.lyric_prefs.target, OTHER_AUTO) {
+                Some(code) => format!("Automatic ({})", name(code)),
+                None => "Automatic (left as it is)".to_owned(),
+            };
+            let label = |code: &str| match code {
+                OTHER_AUTO => auto.clone(),
+                OTHER_OFF | "" => "Don't translate".to_owned(),
+                code => name(code),
+            };
+            let desc = format!("A song already in {} is translated into this language instead, so every song comes with the one it isn't in.", name(&app.lyric_prefs.target));
+            setting_row(ui, "Songs already in it", Some(&desc), |ui| {
+                let btn = dropdown_button(ui, &label(&app.lyric_prefs.other), 200.0, "Songs already in it");
+                let just_opened = btn.clicked();
+                egui::Popup::menu(&btn).show(|ui| {
+                    ui.set_width(200.0);
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                        ui.add_space(4.0);
+                        for code in [OTHER_AUTO, OTHER_OFF].into_iter().chain(LANGUAGES.iter().map(|(c, _)| *c)) {
+                            let on = app.lyric_prefs.other == code;
+                            let row = option_row(ui, &label(code), on);
+                            if on && just_opened {
+                                row.scroll_to_me(Some(egui::Align::Center));
+                            }
+                            if row.clicked() {
+                                app.lyric_prefs.other = code.to_owned();
+                                ui.close();
+                            }
+                        }
+                        ui.add_space(4.0);
+                    });
+                });
+            });
+        }
         Row::TextSize => {
             setting_row(ui, "Text size", Some("Make the lyrics larger or smaller. Works on top of the theme's own size."), |ui| {
                 let (min, max, step) = super::lyric_prefs::TEXT_SCALE;
@@ -3792,7 +3831,7 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
 fn settings_lyrics(app: &mut App, ui: &mut Ui) {
     section_label(ui, "Lyrics", None);
     settings_card(ui, |ui| {
-        for row in [Row::Romanization, Row::Translation, Row::TranslateInto, Row::TextSize, Row::TimingOffset, Row::WordTrim, Row::LineTrim] {
+        for row in [Row::Romanization, Row::Translation, Row::TranslateInto, Row::TranslateOtherwise, Row::TextSize, Row::TimingOffset, Row::WordTrim, Row::LineTrim] {
             settings_row(app, ui, row);
             divider(ui);
         }

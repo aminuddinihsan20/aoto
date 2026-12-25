@@ -58,7 +58,7 @@ pub enum Req {
     /// SponsorBlock's parts of a video to skip.
     Segments { video_id: String },
     /// Romanization and translation for the lyric lines of one source.
-    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String },
+    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String, other: Option<String> },
     /// Process cover art for the background; `key` is echoed back.
     Art { key: String, url: String },
     /// Apple's artist page (display name and hero clips) for the artist `id`.
@@ -785,10 +785,11 @@ impl Backend {
                     let segments = crate::sponsorblock::segments(&self.http(), &video_id).await?;
                     Resp::Segments { video_id, segments }
                 }
-                Req::LyricsExtras { video_id, source, lines, lang, target } => {
+                Req::LyricsExtras { video_id, source, lines, lang, target, other } => {
                     let key = format!("{video_id}_{source}");
-                    let Some(extras) = self.translate.extras(&key, &lines, lang.as_deref(), &target).await else { return Ok(None) };
-                    Resp::LyricsExtras { video_id, source, target, extras }
+                    let Some(extras) = self.translate.extras(&key, &lines, lang.as_deref(), &target, other.as_deref()).await else { return Ok(None) };
+                    // Named by both languages (`translate::key`): the app tells answers apart by it.
+                    Resp::LyricsExtras { video_id, source, target: crate::translate::key(&target, other.as_deref()), extras }
                 }
                 Req::Art { key, url } => {
                     // The backdrop is a 64 px blur; fetch near that, not the 544 px art.
