@@ -73,12 +73,13 @@ pub async fn album_queue(http: &reqwest::Client, playlist_id: &str) -> anyhow::R
 
 /// youtube.com's own `next` answer for a video, asked as the plain WEB client: only its
 /// watch page carries the "Most replayed" heat markers (`best_part::parse_heatmap`);
-/// YouTube Music's `next` leaves them out.
+/// YouTube Music's `next` leaves them out. It also holds what the watch page shows of
+/// the video (views, likes, its date and description: `song_info::parse`).
 ///
 /// Anonymous on purpose: no cookie, no visitor id. Which part of a song the world
-/// replays is not something the listener's account has a say in, and asking under it
-/// would tie a watch-page visit to them for every song they open the player on.
-/// `next` is lenient about an old client version.
+/// replays, and how often it was watched, is not something the listener's account has
+/// a say in, and asking under it would tie a watch-page visit to them for every song
+/// they open the player on. `next` is lenient about an old client version.
 pub async fn watch_next(http: &reqwest::Client, video_id: &str) -> anyhow::Result<Value> {
     const VERSION: &str = "2.20260708.00.00";
     let body = json!({
@@ -226,6 +227,24 @@ mod tests {
             let start = heat.as_ref().and_then(|h| crate::best_part::peak_ms(h, 0));
             println!("{id}: {:?} markers of {:?} ms, best part at {start:?} ms", heat.as_ref().map(|h| h.intensity.len()), heat.as_ref().map(|h| h.segment_ms));
             assert!(heat.is_some(), "{id}: a video this watched has a curve");
+        }
+    }
+
+    /// Real videos, asked about as Song info does (no account, no visitor id): what the
+    /// answer says of each, and how long it took.
+    /// `cargo test --lib live_song_info -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_song_info() {
+        let http = reqwest::Client::new();
+        // A music video, and two album tracks from labels' catalogues.
+        for id in ["dQw4w9WgXcQ", "lYBUbBu4W08", "J7p4bzqLvCw"] {
+            let asked = std::time::Instant::now();
+            let answer = watch_next(&http, id).await.unwrap();
+            let took = asked.elapsed();
+            let facts = crate::song_info::parse(&answer, id).expect("a video this watched has facts");
+            println!("{id} ({took:?}, {} bytes as JSON): {facts:#?}", answer.to_string().len());
+            assert!(facts.views.is_some() && facts.likes.is_some() && facts.uploaded.is_some(), "{id}");
         }
     }
 

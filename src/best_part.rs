@@ -121,7 +121,7 @@ pub fn parse_heatmap(answer: &Value) -> Option<Heatmap> {
 }
 
 /// Every value under `key` anywhere in `v` (not looked into further itself).
-fn find_all<'a>(v: &'a Value, key: &str, out: &mut Vec<&'a Value>) {
+pub(crate) fn find_all<'a>(v: &'a Value, key: &str, out: &mut Vec<&'a Value>) {
     match v {
         Value::Object(map) => {
             for (k, inner) in map {

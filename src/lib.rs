@@ -53,6 +53,7 @@ mod probe;
 mod quality;
 mod shader;
 mod sleep;
+mod song_info;
 mod stats;
 mod spatial;
 mod speed;
