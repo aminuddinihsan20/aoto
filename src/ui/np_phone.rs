@@ -342,8 +342,9 @@ pub(super) fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     }
     let rect = ctx.content_rect();
     let id = egui::Id::unique("now-playing");
-    if open < 1.0 {
-        // Over the dock, whichever of the two was touched last.
+    if !app.np_motion.covers() {
+        // Over the dock, whichever of the two was touched last. Held but not yet pulled
+        // counts: the page and its mini player are drawn from that moment on.
         ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, id));
     }
     egui::Area::new(id).order(egui::Order::Middle).fixed_pos(rect.min).fade_in(false).interactable(app.np_open).show(ctx, |ui| {

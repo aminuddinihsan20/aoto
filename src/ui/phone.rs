@@ -5,7 +5,7 @@
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 
 use super::widgets::{self, named};
-use super::{Action, App, LibTab, Page, glyphs, m3};
+use super::{Action, App, LibTab, Page, glyphs, m3, np_motion};
 use crate::material::{self, Type, Weight, shape};
 use crate::platform::Insets;
 use crate::theme::{self, icon};
@@ -156,7 +156,10 @@ pub fn frame(app: &mut App, ui: &mut Ui, now: f64, screen: Rect) {
             .fixed_pos(card.min)
             .order(egui::Order::Middle)
             .show(&ctx, |ui| {
-                ui.scope_builder(egui::UiBuilder::new().max_rect(card.expand(6.0)), |ui| dock(app, ui, inner));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(card.expand(6.0)), |ui| {
+                    ui.multiply_opacity(np_motion::mini_alpha(app.np_motion.open()));
+                    dock(app, ui, inner);
+                });
             });
         return;
     }
@@ -171,7 +174,10 @@ pub fn frame(app: &mut App, ui: &mut Ui, now: f64, screen: Rect) {
             .fixed_pos(strip.min)
             .order(egui::Order::Middle)
             .show(&ctx, |ui| {
-                ui.scope_builder(egui::UiBuilder::new().max_rect(strip), |ui| mini_player(app, ui, strip));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(strip), |ui| {
+                    ui.multiply_opacity(np_motion::mini_alpha(app.np_motion.open()));
+                    mini_player(app, ui, strip);
+                });
             });
     }
 }

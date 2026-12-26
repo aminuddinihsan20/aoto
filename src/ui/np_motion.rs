@@ -14,6 +14,9 @@ const FASTEST: f32 = 12.0;
 /// Held by a finger it is never quite closed, so the cover stays there to be held.
 const HELD_LEAST: f32 = 0.02;
 
+/// How open the player still is when the mini player starts to show.
+const MINI_FROM: f32 = 0.12;
+
 /// Where the player is between closed (0) and open (1), and where it is going.
 #[derive(Default)]
 pub(super) struct Motion {
@@ -103,6 +106,12 @@ pub(super) fn backdrop_alpha(open: f32) -> f32 {
 /// How much of the player's controls shows: gone by half way, before the page is clear.
 pub(super) fn controls_alpha(open: f32) -> f32 {
     smooth(open * 2.0 - 1.0)
+}
+
+/// How much of the mini player shows: nothing while the player is on its way, and in over
+/// the last stretch, as the cover lands in it. The two are never seen one over the other.
+pub(super) fn mini_alpha(open: f32) -> f32 {
+    smooth(1.0 - open / MINI_FROM)
 }
 
 /// The cover on its way from `from` (the player's) to `to` (the mini player's): its
@@ -209,6 +218,16 @@ mod tests {
         let travel = to.center().y - from.center().y;
         let quarter = cover_at(from, to, 0.75);
         assert!((quarter.center().y - (from.center().y + travel * 0.25)).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_mini_player_waits_until_the_cover_is_all_but_down() {
+        for open in [1.0, 0.98, 0.75, 0.5, 0.25, MINI_FROM] {
+            assert_eq!(mini_alpha(open), 0.0, "at {open}");
+        }
+        assert!(mini_alpha(HELD_LEAST) > 0.9, "pulled all the way down it is there, finger or no finger");
+        assert_eq!(mini_alpha(0.0), 1.0);
+        assert_eq!(controls_alpha(MINI_FROM), 0.0, "never over the player's controls");
     }
 
     #[test]
