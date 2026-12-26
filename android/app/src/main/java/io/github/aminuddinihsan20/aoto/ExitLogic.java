@@ -113,4 +113,95 @@ final class ExitLogic {
             return null;
         }
     }
+
+    /**
+     * The threads that can hold the app up: Android's own, which waits for the app's
+     * whenever the screen comes or goes, and those the app's thread may wait for.
+     */
+    private static final java.util.Set<String> STACKS = new java.util.HashSet<>(java.util.Arrays.asList("main", "android_main", "player-background", "audio"));
+
+    /** How much of each stack is kept, from where it stood. */
+    static final int FRAMES = 14;
+
+    /**
+     * What those threads were doing, from the trace Android keeps of an app that stopped
+     * responding (ApplicationExitInfo.getTraceInputStream): the thread and its state, then
+     * where it stood, innermost first.
+     */
+    static java.util.List<String> stacks(Iterable<String> trace) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        boolean in = false;
+        int kept = 0, more = 0;
+        for (String line : trace) {
+            boolean head = line.startsWith("\"");
+            if (head || line.trim().isEmpty() || line.startsWith("-----")) {
+                if (in && more > 0) {
+                    out.add("  and " + more + " more");
+                }
+                in = false;
+                kept = 0;
+                more = 0;
+                int end = head ? line.indexOf('"', 1) : -1;
+                if (end > 0 && STACKS.contains(line.substring(1, end))) {
+                    in = true;
+                    // "name" prio=5 tid=1 Native: the last word is its state, where there is one.
+                    String last = line.substring(line.lastIndexOf(' ') + 1);
+                    boolean state = end + 1 < line.length() && last.indexOf('=') < 0;
+                    out.add(line.substring(1, end) + (state ? ", " + last : ""));
+                }
+                continue;
+            }
+            String frame = in ? frame(line.trim()) : null;
+            if (frame == null) {
+                continue;
+            }
+            if (kept < FRAMES) {
+                out.add("  " + frame);
+                kept++;
+            } else {
+                more++;
+            }
+        }
+        if (in && more > 0) {
+            out.add("  and " + more + " more");
+        }
+        return out;
+    }
+
+    /** One line of a stack without what doesn't help: null for one that is no frame. */
+    private static String frame(String line) {
+        if (line.startsWith("at ")) {
+            // The class without its package.
+            String call = line.substring(3);
+            int args = call.indexOf('(');
+            int method = args < 0 ? -1 : call.lastIndexOf('.', args);
+            int type = method < 0 ? -1 : call.lastIndexOf('.', method - 1);
+            return call.substring(type + 1);
+        }
+        if (line.startsWith("- ")) {
+            return line.substring(2);
+        }
+        int pc = line.startsWith("native: #") || line.startsWith("#") ? line.indexOf(" pc ") : -1;
+        if (pc < 0) {
+            return null;
+        }
+        // "#00 pc 0004c35c  /apex/…/libc.so (syscall+28) (BuildId: …)"
+        String[] parts = line.substring(pc + 4).trim().split("\\s+", 2);
+        String rest = parts.length > 1 ? parts[1] : "";
+        int space = rest.indexOf(' ');
+        String file = space < 0 ? rest : rest.substring(0, space);
+        file = file.substring(Math.max(file.lastIndexOf('/'), file.lastIndexOf('!')) + 1);
+        if (file.equals("libart.so") || file.startsWith("<anonymous")) {
+            // How Java runs, not what it runs: the calls themselves follow as "at" lines.
+            return null;
+        }
+        for (String said : rest.split("\\(")) {
+            int close = said.indexOf(')');
+            String inside = close < 0 ? "" : said.substring(0, close);
+            if (inside.indexOf('+') > 0) {
+                return file + " " + inside;
+            }
+        }
+        return file + " pc " + parts[0];
+    }
 }

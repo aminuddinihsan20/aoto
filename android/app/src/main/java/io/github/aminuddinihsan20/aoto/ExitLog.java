@@ -60,6 +60,27 @@ final class ExitLog {
         });
     }
 
+    /** Add what Android kept of where the app stood when it stopped responding, if it did. */
+    private static boolean trace(ApplicationExitInfo exit, StringBuilder out) {
+        List<String> lines = new ArrayList<>();
+        try (java.io.InputStream in = exit.getTraceInputStream()) {
+            if (in == null) {
+                return false;
+            }
+            BufferedReader reader = new BufferedReader(new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
+            for (String line = reader.readLine(); line != null; line = reader.readLine()) {
+                lines.add(line);
+            }
+        } catch (IOException e) {
+            // What was read of it still helps.
+        }
+        List<String> stacks = ExitLogic.stacks(lines);
+        for (String line : stacks) {
+            out.append("    ").append(line).append('\n');
+        }
+        return !stacks.isEmpty();
+    }
+
     /** The whole report, newest first in each part. */
     static String report(Context context) {
         StringBuilder out = new StringBuilder();
@@ -74,6 +95,7 @@ final class ExitLog {
 
         out.append("As Android recorded it:\n");
         int listed = 0;
+        boolean traced = false;
         if (Build.VERSION.SDK_INT >= 30) {
             try {
                 ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
@@ -92,6 +114,10 @@ final class ExitLog {
                         out.append(": ").append(exit.getDescription().replace('\n', ' '));
                     }
                     out.append('\n');
+                    // The newest time it stopped responding: where it stood.
+                    if (exit.getReason() == ApplicationExitInfo.REASON_ANR && !traced) {
+                        traced = trace(exit, out);
+                    }
                     listed++;
                 }
             } catch (RuntimeException e) {
